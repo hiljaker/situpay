@@ -9,8 +9,10 @@ import type { CreateProjectDto, UpdateProjectDto } from './dto/projects.dto';
 export interface ProjectContractSummary {
   id: string;
   number: string;
+  title: string;
   status: string;
   currentVersionNo: number;
+  baselineContractSum: number;
 }
 
 export interface ProjectView {
@@ -23,6 +25,13 @@ export interface ProjectView {
   contracts: ProjectContractSummary[];
   createdAt: Date;
   updatedAt: Date;
+}
+
+function toMoney(value: bigint): number {
+  if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) {
+    throw new Error('Nominal di luar rentang aman JSON');
+  }
+  return Number(value);
 }
 
 @Injectable()
@@ -45,7 +54,7 @@ export class ProjectsService {
           name: dto.name.trim(),
           location: dto.location?.trim() || null,
         },
-        include: this.includeView(),
+        include: this.includeView(auth.organizationType === 'OWNER'),
       });
       await this.audit.record({
         auth,
@@ -64,18 +73,31 @@ export class ProjectsService {
   }
 
   async list(auth: AuthContext): Promise<ProjectView[]> {
+    const isOwner = auth.organizationType === 'OWNER';
     const projects = await this.prisma.project.findMany({
-      where: { contractorOrgId: auth.organizationId },
-      include: this.includeView(),
+      where: isOwner
+        ? {
+            ownerOrgId: auth.organizationId,
+            ownerAccess: { some: { userId: auth.userId } },
+          }
+        : { contractorOrgId: auth.organizationId },
+      include: this.includeView(isOwner),
       orderBy: { createdAt: 'desc' },
     });
     return projects.map((project) => this.toView(project));
   }
 
   async get(auth: AuthContext, projectId: string): Promise<ProjectView> {
+    const isOwner = auth.organizationType === 'OWNER';
     const project = await this.prisma.project.findFirst({
-      where: { id: projectId, contractorOrgId: auth.organizationId },
-      include: this.includeView(),
+      where: isOwner
+        ? {
+            id: projectId,
+            ownerOrgId: auth.organizationId,
+            ownerAccess: { some: { userId: auth.userId } },
+          }
+        : { id: projectId, contractorOrgId: auth.organizationId },
+      include: this.includeView(isOwner),
     });
     if (!project) {
       throw ApiError.notFound('Proyek tidak ditemukan');
@@ -101,7 +123,7 @@ export class ProjectsService {
         ...(dto.location !== undefined ? { location: dto.location.trim() || null } : {}),
         ...(dto.ownerOrgId !== undefined ? { ownerOrgId: dto.ownerOrgId } : {}),
       },
-      include: this.includeView(),
+      include: this.includeView(auth.organizationType === 'OWNER'),
     });
     await this.audit.record({
       auth,
@@ -127,11 +149,19 @@ export class ProjectsService {
     }
   }
 
-  private includeView() {
+  private includeView(isOwner: boolean) {
     return {
       ownerOrg: { select: { id: true, name: true } },
       contracts: {
-        select: { id: true, number: true, status: true, currentVersionNo: true },
+        where: isOwner ? { status: { not: 'DRAFT' as const } } : undefined,
+        select: {
+          id: true,
+          number: true,
+          title: true,
+          status: true,
+          currentVersionNo: true,
+          baselineContractSum: true,
+        },
         orderBy: { createdAt: 'asc' as const },
       },
     };
@@ -144,7 +174,14 @@ export class ProjectsService {
     location: string | null;
     status: string;
     ownerOrg: { id: string; name: string } | null;
-    contracts: { id: string; number: string; status: string; currentVersionNo: number }[];
+    contracts: {
+      id: string;
+      number: string;
+      title: string;
+      status: string;
+      currentVersionNo: number;
+      baselineContractSum: bigint;
+    }[];
     createdAt: Date;
     updatedAt: Date;
   }): ProjectView {
@@ -155,7 +192,10 @@ export class ProjectsService {
       location: project.location,
       status: project.status,
       ownerOrg: project.ownerOrg,
-      contracts: project.contracts,
+      contracts: project.contracts.map((contract) => ({
+        ...contract,
+        baselineContractSum: toMoney(contract.baselineContractSum),
+      })),
       createdAt: project.createdAt,
       updatedAt: project.updatedAt,
     };

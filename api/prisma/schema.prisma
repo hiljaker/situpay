@@ -259,6 +259,59 @@ model NumberSequence {
   @@map("number_sequences")
 }
 
+
+enum ChangeOrderStatus {
+  DRAFT
+  INTERNAL_REVIEW
+  OWNER_REVIEW
+  CHANGES_REQUESTED
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+
+enum ApprovalEntityType {
+  PAYMENT_APPLICATION
+  CHANGE_ORDER
+}
+
+enum ApprovalStatus {
+  IN_PROGRESS
+  APPROVED
+  CHANGES_REQUESTED
+  REJECTED
+  CANCELLED
+}
+
+enum ApprovalStepRole {
+  PROJECT_MANAGER
+  FINANCE_AR
+}
+
+enum ApprovalStepStatus {
+  PENDING
+  APPROVED
+  CHANGES_REQUESTED
+  REJECTED
+  SKIPPED
+}
+
+
+enum PaymentApplicationKind {
+  PROGRESS
+}
+
+enum PaymentApplicationStatus {
+  DRAFT
+  INTERNAL_REVIEW
+  CHANGES_REQUESTED
+  OWNER_REVIEW
+  CERTIFIED
+  REJECTED
+  CANCELLED
+}
+
 model Contract {
   id                      String                @id @default(uuid()) @db.Uuid
   projectId               String                @map("project_id") @db.Uuid
@@ -283,6 +336,8 @@ model Contract {
   sovItems                SovItem[]
   imports                 SovImport[]
   advanceEntries          AdvanceLedgerEntry[]
+  changeOrders            ChangeOrder[]
+  paymentApplications     PaymentApplication[]
 
   @@unique([contractorOrgId, number])
   @@index([projectId])
@@ -300,6 +355,7 @@ model ContractVersion {
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   approvedAt          DateTime? @map("approved_at") @db.Timestamptz(6)
   contract            Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  applicationRevisions PaymentApplicationRevision[]
 
   @@unique([contractId, versionNo])
   @@map("contract_versions")
@@ -359,4 +415,137 @@ model SovImport {
 
   @@index([contractId, fileHash])
   @@map("sov_imports")
+}
+
+model PolicyPreset {
+  id             String   @id @default(uuid()) @db.Uuid
+  code           String   @unique @db.VarChar(64)
+  name           String   @db.VarChar(200)
+  organizationId String?  @map("organization_id") @db.Uuid
+  isBuiltin      Boolean  @default(false) @map("is_builtin")
+  config         Json
+  createdByUserId String? @map("created_by_user_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([organizationId])
+  @@map("policy_presets")
+}
+
+model ChangeOrder {
+  id              String            @id @default(uuid()) @db.Uuid
+  contractId      String            @map("contract_id") @db.Uuid
+  number          String            @db.VarChar(100)
+  title           String            @db.VarChar(200)
+  reason          String            @db.Text
+  status          ChangeOrderStatus @default(DRAFT)
+  revisionNo      Int               @default(1) @map("revision_no")
+  effectiveDate   DateTime?         @map("effective_date") @db.Date
+  createdByUserId String?           @map("created_by_user_id") @db.Uuid
+  submittedAt     DateTime?         @map("submitted_at") @db.Timestamptz(6)
+  approvedAt      DateTime?         @map("approved_at") @db.Timestamptz(6)
+  rejectedAt      DateTime?         @map("rejected_at") @db.Timestamptz(6)
+  cancelledAt     DateTime?         @map("cancelled_at") @db.Timestamptz(6)
+  ownerDecidedAt  DateTime?         @map("owner_decided_at") @db.Timestamptz(6)
+  ownerDecidedByUserId String?      @map("owner_decided_by_user_id") @db.Uuid
+  ownerDecisionComment String?      @map("owner_decision_comment") @db.Text
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  contract        Contract          @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  lines           ChangeOrderLine[]
+
+  @@unique([contractId, number])
+  @@index([contractId, status])
+  @@map("change_orders")
+}
+
+model ChangeOrderLine {
+  id              String          @id @default(uuid()) @db.Uuid
+  changeOrderId   String          @map("change_order_id") @db.Uuid
+  sovCode         String          @map("sov_code") @db.VarChar(64)
+  description     String          @db.VarChar(500)
+  category        String?         @db.VarChar(100)
+  measurementMode MeasurementMode @map("measurement_mode")
+  unit            String?         @db.VarChar(32)
+  quantity        Decimal?        @db.Decimal(18, 4)
+  unitRate        Decimal?        @map("unit_rate") @db.Decimal(18, 2)
+  amount          BigInt
+  sortOrder       Int             @default(0) @map("sort_order")
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  changeOrder     ChangeOrder     @relation(fields: [changeOrderId], references: [id], onDelete: Cascade)
+
+  @@unique([changeOrderId, sovCode])
+  @@map("change_order_lines")
+}
+
+model ApprovalRequest {
+  id             String             @id @default(uuid()) @db.Uuid
+  organizationId String             @map("organization_id") @db.Uuid
+  entityType     ApprovalEntityType @map("entity_type")
+  entityId       String             @map("entity_id") @db.Uuid
+  status         ApprovalStatus     @default(IN_PROGRESS)
+  currentStepNo  Int                @default(1) @map("current_step_no")
+  revisionNo     Int                @default(1) @map("revision_no")
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  closedAt       DateTime?          @map("closed_at") @db.Timestamptz(6)
+  steps          ApprovalStep[]
+
+  @@unique([entityType, entityId, revisionNo])
+  @@index([organizationId, status])
+  @@map("approval_requests")
+}
+
+model ApprovalStep {
+  id              String             @id @default(uuid()) @db.Uuid
+  requestId       String             @map("request_id") @db.Uuid
+  stepNo          Int                @map("step_no")
+  requiredRole    ApprovalStepRole   @map("required_role")
+  status          ApprovalStepStatus @default(PENDING)
+  decidedByUserId String?            @map("decided_by_user_id") @db.Uuid
+  decidedAt       DateTime?          @map("decided_at") @db.Timestamptz(6)
+  comment         String?            @db.Text
+  request         ApprovalRequest    @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, stepNo])
+  @@map("approval_steps")
+}
+
+model PaymentApplication {
+  id                String                   @id @default(uuid()) @db.Uuid
+  contractId        String                   @map("contract_id") @db.Uuid
+  periodId          String                   @map("period_id") @db.Uuid
+  number            String                   @db.VarChar(80)
+  kind              PaymentApplicationKind   @default(PROGRESS)
+  status            PaymentApplicationStatus @default(DRAFT)
+  currentRevisionId String?                  @map("current_revision_id") @db.Uuid
+  currentRevisionNo Int                      @default(0) @map("current_revision_no")
+  createdByUserId   String?                  @map("created_by_user_id") @db.Uuid
+  createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+  submittedAt       DateTime?                @map("submitted_at") @db.Timestamptz(6)
+  certifiedAt       DateTime?                @map("certified_at") @db.Timestamptz(6)
+  contract          Contract                 @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  revisions         PaymentApplicationRevision[]
+
+  @@unique([contractId, number])
+  @@index([contractId, periodId, status])
+  @@map("payment_applications")
+}
+
+model PaymentApplicationRevision {
+  id                String             @id @default(uuid()) @db.Uuid
+  applicationId     String             @map("application_id") @db.Uuid
+  revisionNo        Int                @map("revision_no")
+  contractVersionId String             @map("contract_version_id") @db.Uuid
+  measurementId     String             @map("measurement_id") @db.Uuid
+  changeReason      String?            @map("change_reason") @db.Text
+  staleFlags        String[]           @default([]) @map("stale_flags")
+  engineSummary     Json?              @map("engine_summary")
+  createdByUserId   String?            @map("created_by_user_id") @db.Uuid
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  application       PaymentApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  contractVersion   ContractVersion    @relation(fields: [contractVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([applicationId, revisionNo])
+  @@map("payment_application_revisions")
 }

@@ -7,12 +7,14 @@ import { HttpPlatformModule } from './platform/http/http-platform.module';
 import { ObservabilityModule } from './platform/observability/observability.module';
 import { PrismaModule } from './platform/prisma/prisma.module';
 import { HealthController } from './health.controller';
+import { ApprovalsModule } from './modules/approvals/approvals.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { ContractsModule } from './modules/contracts/contracts.module';
 import { IdentityModule } from './modules/identity/auth.module';
 import { InvitationsModule } from './modules/invitations/invitations.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
+import { PolicyPresetsModule } from './modules/policy-presets/policy-presets.module';
 import { ProjectsModule } from './modules/projects/projects.module';
 
 @Module({
@@ -26,12 +28,14 @@ import { ProjectsModule } from './modules/projects/projects.module';
     ObservabilityModule,
     PrismaModule,
     AuditModule,
+    ApprovalsModule,
     IdentityModule,
     OrganizationsModule,
     JobsModule,
     InvitationsModule,
     ProjectsModule,
     ContractsModule,
+    PolicyPresetsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: CsrfGuard }],

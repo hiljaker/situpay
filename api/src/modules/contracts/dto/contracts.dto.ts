@@ -68,3 +68,15 @@ export class ActivateContractDto {
   @Max(Number.MAX_SAFE_INTEGER)
   expectedContractSum!: number;
 }
+
+export class ValidatePolicyDto {
+  @IsOptional()
+  @IsObject()
+  policy?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(Number.MAX_SAFE_INTEGER)
+  baselineContractSum?: number;
+}

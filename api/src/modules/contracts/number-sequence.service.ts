@@ -1,12 +1,19 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../platform/prisma/prisma.service';
+
+type SequenceClient = Prisma.TransactionClient | PrismaService;
 
 @Injectable()
 export class NumberSequenceService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async next(contractId: string, series: string): Promise<number> {
-    const rows = await this.prisma.$queryRaw<{ value: number }[]>`
+  async next(
+    contractId: string,
+    series: string,
+    client: SequenceClient = this.prisma,
+  ): Promise<number> {
+    const rows = await client.$queryRaw<{ value: number }[]>`
       INSERT INTO number_sequences (contract_id, series, next_value)
       VALUES (${contractId}::uuid, ${series}, 2)
       ON CONFLICT (contract_id, series)

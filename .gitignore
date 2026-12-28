@@ -38,3 +38,6 @@ prisma/*.db
 # Temporary
 tmp/
 .cache/
+
+# Next.js generated agent rules
+web/AGENTS.md

@@ -835,6 +835,477 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/change-orders/{changeOrderId}/owner-decision:
+    post:
+      tags: [Contracts]
+      operationId: decideChangeOrderByOwner
+      parameters:
+        - $ref: '#/components/parameters/ChangeOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [APPROVE, REQUEST_CHANGES, REJECT]
+                comment:
+                  type: string
+                  maxLength: 2000
+                  description: Wajib untuk REQUEST_CHANGES dan REJECT
+      responses:
+        '200':
+          description: Keputusan owner tersimpan; APPROVE membuat versi kontrak & SOV baru, menandai draft pengajuan lama stale (SOV_VERSION_STALE), dan mencatat audit WARN bila perlu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOrderView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: CHANGE_ORDER_NOT_IN_OWNER_REVIEW, VARIATION_CAP_EXCEEDED (BLOCK), SOV_CODE_CONFLICT, atau CONTRACT_SUM_INVALID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/change-orders/{changeOrderId}/submit:
+    post:
+      tags: [Contracts]
+      operationId: submitChangeOrder
+      parameters:
+        - $ref: '#/components/parameters/ChangeOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Addendum diajukan ke approval internal (siklus baru mulai langkah 1)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/approvals:
+    get:
+      tags: [Contracts]
+      operationId: listApprovals
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, all]
+            default: pending
+          description: pending = antrean langkah saat ini sesuai role; all = semua request di organisasi
+      responses:
+        '200':
+          description: Daftar approval request (diperkaya ringkasan entity)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ApprovalRequestView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/approvals/{requestId}:
+    get:
+      tags: [Contracts]
+      operationId: getApproval
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Detail approval request beserta langkah-langkah
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/approvals/{requestId}/steps/{stepNo}/decision:
+    post:
+      tags: [Contracts]
+      operationId: decideApprovalStep
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - name: stepNo
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [APPROVE, REQUEST_CHANGES, REJECT]
+                comment:
+                  type: string
+                  maxLength: 2000
+                  description: Wajib untuk REQUEST_CHANGES dan REJECT
+      responses:
+        '200':
+          description: Keputusan tersimpan; langkah terakhir APPROVE memanggil transisi domain
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: APPROVAL_STALE, FOUR_EYES_VIOLATION, atau konflik transisi domain
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/contracts/{contractId}/change-orders:
+    post:
+      tags: [Contracts]
+      operationId: createChangeOrder
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChangeOrderRequest'
+      responses:
+        '201':
+          description: Draft addendum dibuat dengan nomor CO-{contractNumber}-{seq}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOrderView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      tags: [Contracts]
+      operationId: listChangeOrders
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Daftar addendum kontrak
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChangeOrderView'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/change-orders/{changeOrderId}:
+    get:
+      tags: [Contracts]
+      operationId: getChangeOrder
+      parameters:
+        - $ref: '#/components/parameters/ChangeOrderId'
+      responses:
+        '200':
+          description: Detail addendum beserta baris
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOrderView'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Contracts]
+      operationId: updateChangeOrder
+      parameters:
+        - $ref: '#/components/parameters/ChangeOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 2000
+                effectiveDate:
+                  type: [string, 'null']
+                  description: YYYY-MM-DD atau null untuk menghapus
+                lines:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ChangeOrderLineInput'
+      responses:
+        '200':
+          description: Addendum diperbarui; revision_no naik; CHANGES_REQUESTED kembali ke DRAFT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOrderView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/change-orders/{changeOrderId}/preview:
+    get:
+      tags: [Contracts]
+      operationId: previewChangeOrderVariation
+      parameters:
+        - $ref: '#/components/parameters/ChangeOrderId'
+      responses:
+        '200':
+          description: Preview nilai kontrak sebelum/sesudah dan rasio variasi kumulatif terhadap cap
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VariationPreview'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/change-orders/{changeOrderId}/cancel:
+    post:
+      tags: [Contracts]
+      operationId: cancelChangeOrder
+      parameters:
+        - $ref: '#/components/parameters/ChangeOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '200':
+          description: Addendum dibatalkan sebelum keputusan owner
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOrderView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/draft/policy-validation:
+    get:
+      tags: [Contracts]
+      operationId: getDraftPolicyValidation
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Evaluasi kebijakan draft yang tersimpan pada kontrak
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyEvaluation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    post:
+      tags: [Contracts]
+      operationId: validateDraftPolicy
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                policy:
+                  type: object
+                  additionalProperties: true
+                  description: Kebijakan parsial atau penuh; digabung dengan preset dasar
+                baselineContractSum:
+                  type: integer
+                  minimum: 1
+                  description: Default nilai kontrak draft saat ini
+      responses:
+        '200':
+          description: Hasil evaluasi (valid true/false) dengan detail pelanggaran bila tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyEvaluation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/policy-presets:
+    get:
+      tags: [Contracts]
+      operationId: listPolicyPresets
+      responses:
+        '200':
+          description: Preset bawaan dan preset custom organisasi aktif
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PolicyPreset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Contracts]
+      operationId: createPolicyPreset
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, basePresetCode]
+              properties:
+                code:
+                  type: string
+                  pattern: '^[A-Z][A-Z0-9_]{2,63}$'
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+                basePresetCode:
+                  type: string
+                  enum: [PRIVATE_DEFAULT, GOVERNMENT_PERPRE46_2025]
+                policy:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '201':
+          description: Preset custom dibuat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyPreset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/policy-presets/{presetId}:
+    patch:
+      tags: [Contracts]
+      operationId: updatePolicyPreset
+      parameters:
+        - $ref: '#/components/parameters/PresetId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+                policy:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: Preset custom diperbarui
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyPreset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Contracts]
+      operationId: deletePolicyPreset
+      parameters:
+        - $ref: '#/components/parameters/PresetId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '204':
+          description: Preset custom dihapus
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/v1/contracts/{contractId}/activate:
     post:
       tags: [Contracts]
@@ -881,6 +1352,34 @@ paths:
                 items:
                   type: object
                   additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/versions/{versionNo}/sov:
+    get:
+      tags: [Contracts]
+      operationId: getContractVersionSov
+      description: SOV efektif pada versi kontrak tertentu (item dengan addedInVersionNo <= versionNo). Kontraktor (semua role baca) & owner portal (hanya kontrak ACTIVE/CLOSED pada proyek dengan project_owner_access).
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - name: versionNo
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: Daftar item SOV versi beserta bobot dan sumber addendum
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionSovView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/contracts/{contractId}/versions/{versionNo}:
@@ -1024,6 +1523,27 @@ components:
         format: uuid
     ContractId:
       name: contractId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PresetId:
+      name: presetId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ChangeOrderId:
+      name: changeOrderId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RequestId:
+      name: requestId
       in: path
       required: true
       schema:
@@ -1433,5 +1953,409 @@ components:
           type: string
           minLength: 8
           maxLength: 128
+    ContractPolicy:
+      type: object
+      description: Snapshot kebijakan kontrak tervalidasi (schema v1, persentase dalam basis poin).
+      additionalProperties: true
+      required:
+        [
+          schemaVersion,
+          presetCode,
+          advance,
+          retention,
+          tax,
+          paymentTermsDays,
+          penalty,
+          variationCap,
+          rounding,
+        ]
+      properties:
+        schemaVersion:
+          type: integer
+          enum: [1]
+        presetCode:
+          type: string
+          enum: [PRIVATE_DEFAULT, GOVERNMENT_PERPRE46_2025]
+        providerCategory:
+          type: [string, 'null']
+          description: UMK | NON_UMK | KONSULTAN | MULTIYEAR
+        advance:
+          type: object
+          additionalProperties: true
+        retention:
+          type: object
+          additionalProperties: true
+        tax:
+          type: object
+          additionalProperties: true
+        paymentTermsDays:
+          type: integer
+          minimum: 0
+          maximum: 180
+        penalty:
+          type: object
+          additionalProperties: true
+        variationCap:
+          type: object
+          additionalProperties: true
+        rounding:
+          type: string
+          enum: [PER_LINE_HALF_UP]
+    PolicyPreset:
+      type: object
+      required:
+        [
+          id,
+          code,
+          name,
+          isBuiltin,
+          organizationId,
+          basePresetCode,
+          policy,
+          governmentLimits,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        isBuiltin:
+          type: boolean
+        organizationId:
+          type: [string, 'null']
+          format: uuid
+        basePresetCode:
+          type: string
+          enum: [PRIVATE_DEFAULT, GOVERNMENT_PERPRE46_2025]
+        policy:
+          $ref: '#/components/schemas/ContractPolicy'
+        governmentLimits:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    PolicyEvaluation:
+      type: object
+      required: [valid, policy, code, message, details]
+      properties:
+        valid:
+          type: boolean
+        policy:
+          oneOf:
+            - $ref: '#/components/schemas/ContractPolicy'
+            - type: 'null'
+        code:
+          type: [string, 'null']
+          description: POLICY_INVALID | POLICY_PRESET_VIOLATION
+        message:
+          type: [string, 'null']
+        details:
+          type: array
+          items:
+            oneOf:
+              - type: string
+              - type: object
+                additionalProperties: true
+    ChangeOrderLineInput:
+      type: object
+      required: [sovCode, description, measurementMode]
+      properties:
+        sovCode:
+          type: string
+          minLength: 1
+          maxLength: 64
+        description:
+          type: string
+          minLength: 1
+          maxLength: 500
+        category:
+          type: string
+          maxLength: 100
+        measurementMode:
+          type: string
+          enum: [QUANTITY, WEIGHT]
+        unit:
+          type: string
+          maxLength: 32
+        quantity:
+          type: string
+          description: Wajib untuk QUANTITY; maks. 4 desimal. Dilarang untuk WEIGHT.
+        unitRate:
+          type: string
+          description: Wajib untuk QUANTITY; maks. 2 desimal. Dilarang untuk WEIGHT.
+        amount:
+          type: integer
+          description: Wajib untuk WEIGHT (boleh negatif); opsional untuk QUANTITY bila sama dengan qty x rate.
+        sortOrder:
+          type: integer
+          minimum: 0
+    CreateChangeOrderRequest:
+      type: object
+      required: [title, reason]
+      properties:
+        title:
+          type: string
+          minLength: 2
+          maxLength: 200
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        effectiveDate:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeOrderLineInput'
+    ChangeOrderView:
+      type: object
+      required:
+        [
+          id,
+          contractId,
+          number,
+          title,
+          reason,
+          status,
+          revisionNo,
+          totalAmount,
+          lines,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        number:
+          type: string
+        title:
+          type: string
+        reason:
+          type: string
+        status:
+          type: string
+          enum:
+            [DRAFT, INTERNAL_REVIEW, OWNER_REVIEW, CHANGES_REQUESTED, APPROVED, REJECTED, CANCELLED]
+        revisionNo:
+          type: integer
+        effectiveDate:
+          type: [string, 'null']
+        totalAmount:
+          type: integer
+        lines:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    VariationPreview:
+      type: object
+      required:
+        [
+          changeOrderId,
+          contractId,
+          contractVersionNo,
+          baselineContractSum,
+          currentContractSum,
+          addendumAmount,
+          proposedContractSum,
+          approvedVariationAmount,
+          cumulativeVariationAmount,
+          variationRatioBp,
+          variationCap,
+          exceedsCap,
+          outcome,
+          warning,
+        ]
+      properties:
+        changeOrderId:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        contractVersionNo:
+          type: integer
+        baselineContractSum:
+          type: integer
+        currentContractSum:
+          type: integer
+        addendumAmount:
+          type: integer
+        proposedContractSum:
+          type: integer
+        approvedVariationAmount:
+          type: integer
+        cumulativeVariationAmount:
+          type: integer
+        variationRatioBp:
+          type: integer
+        variationCap:
+          type: object
+          additionalProperties: true
+        exceedsCap:
+          type: boolean
+        outcome:
+          type: string
+          enum: [OK, WARN, BLOCK]
+        warning:
+          type: [string, 'null']
+    ApprovalStepView:
+      type: object
+      required: [id, stepNo, requiredRole, status, decidedByUserId, decidedAt, comment]
+      properties:
+        id:
+          type: string
+          format: uuid
+        stepNo:
+          type: integer
+        requiredRole:
+          type: string
+          enum: [PROJECT_MANAGER, FINANCE_AR]
+        status:
+          type: string
+          enum: [PENDING, APPROVED, CHANGES_REQUESTED, REJECTED, SKIPPED]
+        decidedByUserId:
+          type: [string, 'null']
+        decidedAt:
+          type: [string, 'null']
+          format: date-time
+        comment:
+          type: [string, 'null']
+    ApprovalRequestView:
+      type: object
+      required:
+        [
+          id,
+          organizationId,
+          entityType,
+          entityId,
+          status,
+          currentStepNo,
+          revisionNo,
+          createdAt,
+          closedAt,
+          steps,
+          entity,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        organizationId:
+          type: string
+          format: uuid
+        entityType:
+          type: string
+          enum: [PAYMENT_APPLICATION, CHANGE_ORDER]
+        entityId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [IN_PROGRESS, APPROVED, CHANGES_REQUESTED, REJECTED, CANCELLED]
+        currentStepNo:
+          type: integer
+        revisionNo:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: [string, 'null']
+          format: date-time
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalStepView'
+        entity:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+    VersionSovItemView:
+      type: object
+      required:
+        [
+          id,
+          code,
+          description,
+          measurementMode,
+          amount,
+          weightBp,
+          addedInVersionNo,
+          sourceChangeOrderId,
+          sortOrder,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        description:
+          type: string
+        category:
+          type: [string, 'null']
+        measurementMode:
+          type: string
+          enum: [QUANTITY, WEIGHT]
+        unit:
+          type: [string, 'null']
+        quantity:
+          type: [string, 'null']
+        unitRate:
+          type: [string, 'null']
+        amount:
+          type: integer
+        weightBp:
+          type: integer
+        addedInVersionNo:
+          type: integer
+        sourceChangeOrderId:
+          type: [string, 'null']
+          format: uuid
+        sortOrder:
+          type: integer
+    VersionSovView:
+      type: object
+      required: [contractId, versionNo, contractSum, totalAmount, itemCount, items]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        versionNo:
+          type: integer
+        contractSum:
+          type: integer
+        totalAmount:
+          type: integer
+        itemCount:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VersionSovItemView'
 security:
   - cookieAuth: []
