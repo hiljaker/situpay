@@ -998,6 +998,171 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/contracts/{contractId}/periods:
+    post:
+      tags: [Billing]
+      operationId: createBillingPeriod
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label, startDate, endDate]
+              properties:
+                label:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                startDate:
+                  type: string
+                  pattern: '^\d{4}-\d{2}-\d{2}$'
+                endDate:
+                  type: string
+                  pattern: '^\d{4}-\d{2}-\d{2}$'
+                cutoffDate:
+                  type: string
+                  pattern: '^\d{4}-\d{2}-\d{2}$'
+                  description: Default = endDate; tidak boleh di masa depan
+      responses:
+        '201':
+          description: Periode baru dibuat dengan sequence berikutnya dan status OPEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingPeriodView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: PERIOD_ALREADY_OPEN, PERIOD_OVERLAP, INVALID_PERIOD_CUTOFF, atau CONTRACT_NOT_ACTIVE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    get:
+      tags: [Billing]
+      operationId: listBillingPeriods
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Daftar periode kontrak berurutan (kontraktor; owner read-only untuk kontrak aktif)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BillingPeriodView'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/periods/{periodId}:
+    get:
+      tags: [Billing]
+      operationId: getBillingPeriod
+      parameters:
+        - $ref: '#/components/parameters/PeriodId'
+      responses:
+        '200':
+          description: Detail periode
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingPeriodView'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Billing]
+      operationId: updateBillingPeriod
+      parameters:
+        - $ref: '#/components/parameters/PeriodId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                label:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                startDate:
+                  type: string
+                  pattern: '^\d{4}-\d{2}-\d{2}$'
+                endDate:
+                  type: string
+                  pattern: '^\d{4}-\d{2}-\d{2}$'
+                cutoffDate:
+                  type: string
+                  pattern: '^\d{4}-\d{2}-\d{2}$'
+      responses:
+        '200':
+          description: Periode OPEN diperbarui
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingPeriodView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: PERIOD_CLOSED, PERIOD_OVERLAP, atau INVALID_PERIOD_CUTOFF
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/periods/{periodId}/close:
+    post:
+      tags: [Billing]
+      operationId: closeBillingPeriod
+      parameters:
+        - $ref: '#/components/parameters/PeriodId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm:
+                  type: boolean
+                  enum: [true]
+      responses:
+        '200':
+          description: Periode ditutup dan dikunci (tanpa reopen di v1)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingPeriodView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: PERIOD_CLOSE_BLOCKED (pengajuan aktif/draft measurement/job PENDING) atau PERIOD_CLOSED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/contracts/{contractId}/change-orders:
     post:
       tags: [Contracts]
@@ -1544,6 +1709,13 @@ components:
         format: uuid
     RequestId:
       name: requestId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PeriodId:
+      name: periodId
       in: path
       required: true
       schema:
@@ -2357,5 +2529,59 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/VersionSovItemView'
+    BillingPeriodView:
+      type: object
+      required:
+        [
+          id,
+          contractId,
+          sequence,
+          label,
+          startDate,
+          endDate,
+          cutoffDate,
+          status,
+          closedAt,
+          closedByUserId,
+          createdByUserId,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        sequence:
+          type: integer
+        label:
+          type: string
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        cutoffDate:
+          type: string
+          format: date
+        status:
+          type: string
+          enum: [OPEN, CLOSED]
+        closedAt:
+          type: [string, 'null']
+          format: date-time
+        closedByUserId:
+          type: [string, 'null']
+        createdByUserId:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
 security:
   - cookieAuth: []

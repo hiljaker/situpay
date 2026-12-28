@@ -243,10 +243,22 @@ describe('Addendum owner decision, contract versioning & stale drafts (e2e)', ()
     status: 'DRAFT' | 'OWNER_REVIEW',
     number: string,
   ) {
+    const periodCount = await prisma.billingPeriod.count({ where: { contractId } });
+    const period = await prisma.billingPeriod.create({
+      data: {
+        contractId,
+        sequence: periodCount + 1,
+        label: `Periode seed ${periodCount + 1}`,
+        startDate: new Date('2026-01-01T00:00:00.000Z'),
+        endDate: new Date('2026-01-31T00:00:00.000Z'),
+        cutoffDate: new Date('2026-01-31T00:00:00.000Z'),
+        status: 'CLOSED',
+      },
+    });
     const application = await prisma.paymentApplication.create({
       data: {
         contractId,
-        periodId: randomUUID(),
+        periodId: period.id,
         number,
         kind: 'PROGRESS',
         status,
