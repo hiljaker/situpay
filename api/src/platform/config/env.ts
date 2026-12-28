@@ -26,6 +26,8 @@ export const envSchema = z.object({
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
   COOKIE_SECURE: booleanString,
   COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+  RESEND_API_KEY: z.string().optional().default(''),
+  MAIL_FROM: z.string().optional().default('Situpay <no-reply@situpay.test>'),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

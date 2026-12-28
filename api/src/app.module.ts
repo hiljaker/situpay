@@ -7,6 +7,7 @@ import { HttpPlatformModule } from './platform/http/http-platform.module';
 import { PrismaModule } from './platform/prisma/prisma.module';
 import { HealthController } from './health.controller';
 import { IdentityModule } from './modules/identity/auth.module';
+import { InvitationsModule } from './modules/invitations/invitations.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
 
 @Module({
@@ -20,6 +21,7 @@ import { OrganizationsModule } from './modules/organizations/organizations.modul
     PrismaModule,
     IdentityModule,
     OrganizationsModule,
+    InvitationsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: CsrfGuard }],
