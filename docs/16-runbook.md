@@ -91,11 +91,26 @@ Kata sandi semua akun demo: `SitupayDemo123!` (hash Argon2id tetap di `api/prism
 | E2E API (butuh API + DB test hidup) | `make test-e2e` |
 | Web unit/component | `pnpm test:web` |
 | Security test suite (IDOR, CSRF, rate limit, sesi, verifikasi publik) | `pnpm test:security` (butuh PostgreSQL test termigrasi) |
-| Browser E2E + axe (butuh API+web hidup) | `make test-browser` |
+| Browser E2E + axe (butuh API+worker+web hidup + DB ter-seed) | `pnpm test:browser` (lihat langkah di bawah) |
 | OpenAPI lint & coverage | `make openapi-lint` |
 | Security scan | `make security` (gitleaks, npm audit) |
 | Load test | `make test-load` |
 | Semua gate lokal | `make verify` |
+
+Menjalankan browser E2E & axe lokal (contoh memakai DB `situpay_e2e` terpisah dan port 18080/13000):
+
+```bash
+# siapkan DB E2E + seed deterministik
+DATABASE_URL='postgresql://situpay:situpay@localhost:54320/situpay_e2e?schema=public' \
+  pnpm --filter @situpay/api prisma:migrate
+DATABASE_URL='postgresql://situpay:situpay@localhost:54320/situpay_e2e?schema=public' \
+  pnpm --filter @situpay/api seed:reset
+# jalankan API, worker, web dengan env yang sama (DATABASE_URL, WEB_URL, WEB_ORIGINS, NEXT_PUBLIC_API_URL, PORT)
+# lalu:
+E2E_WEB_URL=http://localhost:13000 E2E_API_URL=http://localhost:18080 pnpm test:browser
+```
+
+Catatan: layar pembuatan proyek & kontrak draft belum tersedia di web; skenario browser membuat shell proyek/kontrak lewat API lalu menguji editor SOV, periode, opname, pengajuan, approval, review/certify owner, dokumen/verifikasi, pembayaran, dan penerimaan undangan lewat UI. CI menjalankan job `browser` dengan PostgreSQL service, seed deterministik, worker, API, dan web.
 
 ## 6. Deploy produksi
 

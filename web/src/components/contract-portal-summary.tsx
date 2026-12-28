@@ -8,14 +8,18 @@ import { formatRupiah } from '@/lib/format';
 function Metric({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <Box>
-      <Typography variant="caption" color="text.secondary" component="div">
+      <Typography variant="caption" color="text.secondary" component="dt">
         {label}
       </Typography>
-      <Typography variant="body2" sx={{ fontFamily: 'var(--font-mono)', fontWeight: 500 }}>
+      <Typography
+        variant="body2"
+        component="dd"
+        sx={{ m: 0, fontFamily: 'var(--font-mono)', fontWeight: 500 }}
+      >
         {value}
       </Typography>
       {note ? (
-        <Typography variant="caption" color="text.secondary" component="div">
+        <Typography variant="caption" color="text.secondary" component="dd" sx={{ m: 0 }}>
           {note}
         </Typography>
       ) : null}
