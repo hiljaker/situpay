@@ -7,6 +7,7 @@ import { PrismaService } from '../../platform/prisma/prisma.service';
 import { ApprovalsService } from '../approvals/approvals.service';
 import type { ApprovalRequestView } from '../approvals/approvals.service';
 import { AuditService } from '../audit/audit.service';
+import { DocumentsService } from '../documents/documents.service';
 import type { AuthContext } from '../identity/auth.types';
 import type {
   ChangeOrderLineDto,
@@ -257,6 +258,7 @@ export class ChangeOrdersService {
     private readonly audit: AuditService,
     private readonly sequences: NumberSequenceService,
     private readonly approvals: ApprovalsService,
+    private readonly documents: DocumentsService,
   ) {}
 
   async create(
@@ -928,6 +930,7 @@ export class ChangeOrdersService {
           client: tx,
         });
       }
+      await this.documents.createChangeOrderDocument(tx, order.id);
     });
 
     const updated = await this.prisma.changeOrder.findUniqueOrThrow({

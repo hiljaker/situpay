@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ApprovalsModule } from '../approvals/approvals.module';
+import { DocumentsModule } from '../documents/documents.module';
 import { IdentityModule } from '../identity/auth.module';
 import { ChangeOrderApprovalHandler } from './change-order-approval.handler';
 import { ChangeOrdersController } from './change-orders.controller';
@@ -13,7 +14,7 @@ import { SovService } from './sov.service';
 import { NumberSequenceService } from './number-sequence.service';
 
 @Module({
-  imports: [IdentityModule, ApprovalsModule],
+  imports: [IdentityModule, ApprovalsModule, DocumentsModule],
   controllers: [ContractsController, SovController, SovImportController, ChangeOrdersController],
   providers: [
     ContractsService,

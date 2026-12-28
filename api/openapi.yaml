@@ -1461,6 +1461,39 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/documents:
+    get:
+      tags: [Documents]
+      operationId: listDocuments
+      description: Daftar dokumen per entitas (PaymentApplication/PaymentCertificate/ChangeOrder) beserta status render, revisi, hash, verification code, verifyUrl, dan downloadUrl. Kontraktor hanya organisasi sendiri; owner hanya entitas proyeknya yang sudah terkirim/terbit.
+      parameters:
+        - name: entityType
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [PaymentApplication, PaymentCertificate, ChangeOrder]
+        - name: entityId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Daftar dokumen entitas (semua revisi)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DocumentView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/dashboard:
     get:
       tags: [Reports]
@@ -4399,6 +4432,82 @@ components:
           items:
             type: object
             additionalProperties: true
+    DocumentView:
+      type: object
+      required:
+        [
+          id,
+          contractId,
+          documentType,
+          documentNumber,
+          revision,
+          entityType,
+          entityId,
+          status,
+          verificationCode,
+          verifyUrl,
+          downloadUrl,
+          snapshotSha256,
+          createdAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        documentType:
+          type: string
+          enum:
+            [
+              PAYMENT_APPLICATION,
+              PAYMENT_CERTIFICATE,
+              INVOICE,
+              RETENTION_RELEASE_CERTIFICATE,
+              RETENTION_RELEASE_INVOICE,
+              CHANGE_ORDER,
+            ]
+        documentNumber:
+          type: string
+        revision:
+          type: integer
+        previousRevisionDocumentId:
+          type: [string, 'null']
+          format: uuid
+        revisionReason:
+          type: [string, 'null']
+        reissuedByUserId:
+          type: [string, 'null']
+          format: uuid
+        entityType:
+          type: string
+        entityId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [PENDING, READY, FAILED]
+        verificationCode:
+          type: string
+        verifyUrl:
+          type: string
+        downloadUrl:
+          type: string
+        snapshotSha256:
+          type: string
+        pdfSha256:
+          type: [string, 'null']
+        sizeBytes:
+          type: [integer, 'null']
+        errorMessage:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        readyAt:
+          type: [string, 'null']
+          format: date-time
     DashboardView:
       type: object
       required:

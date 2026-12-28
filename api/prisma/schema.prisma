@@ -393,6 +393,7 @@ model Contract {
   retentionEntries        RetentionLedgerEntry[]
   payments                Payment[]
   handoverEvents          HandoverEvent[]
+  documents               Document[]
 
   @@unique([contractorOrgId, number])
   @@index([projectId])
@@ -890,4 +891,52 @@ model HandoverEvent {
 
   @@index([contractId, kind])
   @@map("handover_events")
+}
+
+
+enum DocumentType {
+  PAYMENT_APPLICATION
+  PAYMENT_CERTIFICATE
+  INVOICE
+  RETENTION_RELEASE_CERTIFICATE
+  RETENTION_RELEASE_INVOICE
+  CHANGE_ORDER
+}
+
+enum DocumentStatus {
+  PENDING
+  READY
+  FAILED
+}
+
+model Document {
+  id                         String         @id @default(uuid()) @db.Uuid
+  organizationId             String         @map("organization_id") @db.Uuid
+  contractId                 String         @map("contract_id") @db.Uuid
+  documentType               DocumentType   @map("document_type")
+  documentNumber             String         @map("document_number") @db.VarChar(100)
+  revision                   Int            @default(1)
+  previousRevisionDocumentId String?        @map("previous_revision_document_id") @db.Uuid
+  revisionReason             String?        @map("revision_reason") @db.Text
+  reissuedByUserId           String?        @map("reissued_by_user_id") @db.Uuid
+  entityType                 String         @map("entity_type") @db.VarChar(64)
+  entityId                   String         @map("entity_id") @db.Uuid
+  snapshot                   Json
+  snapshotSha256             String         @map("snapshot_sha256") @db.VarChar(64)
+  pdfSha256                  String?        @map("pdf_sha256") @db.VarChar(64)
+  storageKey                 String?        @map("storage_key") @db.VarChar(500)
+  sizeBytes                  Int?           @map("size_bytes")
+  status                     DocumentStatus @default(PENDING)
+  verificationCode           String         @unique @map("verification_code") @db.VarChar(32)
+  errorMessage               String?        @map("error_message") @db.Text
+  createdAt                  DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  readyAt                    DateTime?      @map("ready_at") @db.Timestamptz(6)
+  contract                   Contract       @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  previousRevision           Document?      @relation("DocumentRevision", fields: [previousRevisionDocumentId], references: [id], onDelete: Restrict)
+  revisions                  Document[]     @relation("DocumentRevision")
+
+  @@unique([organizationId, documentType, documentNumber, revision])
+  @@index([entityType, entityId])
+  @@index([contractId])
+  @@map("documents")
 }
