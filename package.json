@@ -5,7 +5,7 @@
   "description": "Situpay — construction progress billing & financial operations",
   "packageManager": "pnpm@10.14.0",
   "scripts": {
-    "dev": "pnpm --parallel --filter @situpay/api --filter @situpay/web dev",
+    "dev": "node scripts/run-app.mjs",
     "build": "pnpm --filter @situpay/api build && pnpm --filter @situpay/web build",
     "typecheck": "pnpm --filter @situpay/api typecheck && pnpm --filter @situpay/web typecheck",
     "lint": "eslint .",

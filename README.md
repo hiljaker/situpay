@@ -24,8 +24,26 @@ docker compose up -d postgres s3mock   # PostgreSQL :54320 dan S3Mock :9010 (por
 pnpm --filter @situpay/api prisma:generate
 pnpm --filter @situpay/api prisma:migrate
 pnpm --filter @situpay/api seed         # data demo deterministik (sintetis)
-pnpm dev                                # API :8080 + web :3000
+pnpm dev                                # satu perintah: Docker + migrasi + seed + API + worker + web
 ```
+
+### Satu perintah untuk seluruh aplikasi + pilih env
+
+`pnpm dev` menjalankan seluruh stack: `docker compose up` (PostgreSQL + S3Mock), migrasi Prisma,
+seed demo (idempotent), lalu **API :8080 + worker + web :3000** dengan log ber-prefix `[api]`,
+`[worker]`, `[web]`. Pilih environment lewat flag `--env <nama>` atau file env:
+
+```bash
+pnpm dev                      # env local (default): .env + .env.local
+pnpm dev --env local
+pnpm dev --env staging        # baca .env.staging (+ .env.staging.local)
+pnpm dev --env-file .env.foo  # file env tertentu
+pnpm dev --list-envs          # daftar profil env yang tersedia
+```
+
+Opsi: `--no-docker`, `--no-migrate`, `--no-seed`, `--migrate`, `--seed`, `--stop-docker`.
+Untuk env selain `local`, Docker/migrasi/seed tidak dijalankan otomatis (gunakan flag bila perlu);
+nilai env dari shell tetap menimpa nilai dari file `.env.*`.
 
 ### Data demo (sintetis)
 

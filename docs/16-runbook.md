@@ -53,10 +53,24 @@ pnpm install
 pnpm --filter @situpay/api prisma:migrate
 pnpm --filter @situpay/api seed          # data demo deterministik (idempotent)
 # atau: pnpm --filter @situpay/api seed:reset  # kosongkan semua tabel lalu seed ulang (ditolak di production)
-pnpm dev                                  # API :8080 + worker + web :3000
+pnpm dev                                  # satu perintah: Docker + migrasi + seed + API + worker + web :3000
 ```
 
-Alternatif terpisah: `pnpm --filter @situpay/api dev`, `pnpm --filter @situpay/api dev:worker`, `pnpm --filter @situpay/web dev`.
+`pnpm dev` sekarang menjalankan seluruh aplikasi (Docker PostgreSQL + S3Mock, `prisma migrate deploy`,
+seed demo idempotent, API + worker + web) dengan log ber-prefix. Pilih environment dengan:
+
+```bash
+pnpm dev --env local          # default: .env + .env.local
+pnpm dev --env staging        # .env.staging (+ .env.staging.local)
+pnpm dev --env-file .env.foo  # file env eksplisit
+pnpm dev --list-envs          # daftar profil yang tersedia
+```
+
+Opsi: `--no-docker`, `--no-migrate`, `--no-seed`, `--migrate`, `--seed`, `--stop-docker`.
+Env non-local (`staging`, dll.) tidak otomatis menjalankan Docker/migrasi/seed; minta eksplisit
+dengan `--migrate`/`--seed` bila diperlukan. Nilai env dari shell menang atas nilai dari file.
+
+Alternatif proses terpisah: `pnpm --filter @situpay/api dev`, `pnpm --filter @situpay/api dev:worker`, `pnpm --filter @situpay/web dev`.
 
 Health lokal:
 
