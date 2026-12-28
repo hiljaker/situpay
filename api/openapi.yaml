@@ -18,6 +18,8 @@ tags:
   - name: Organizations
   - name: Invitations
   - name: Audit
+  - name: Projects
+  - name: Contracts
 paths:
   /healthz:
     get:
@@ -439,6 +441,286 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/projects:
+    get:
+      tags: [Projects]
+      operationId: listProjects
+      responses:
+        '200':
+          description: Daftar proyek organisasi kontraktor aktif
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Projects]
+      operationId: createProject
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code:
+                  type: string
+                  minLength: 2
+                  maxLength: 64
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+                location:
+                  type: string
+                  maxLength: 300
+                ownerOrgId:
+                  type: string
+                  format: uuid
+      responses:
+        '201':
+          description: Proyek dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/projects/{projectId}:
+    get:
+      tags: [Projects]
+      operationId: getProject
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: Detail proyek
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Projects]
+      operationId: updateProject
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+                location:
+                  type: string
+                  maxLength: 300
+                ownerOrgId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Proyek diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/projects/{projectId}/contracts:
+    post:
+      tags: [Contracts]
+      operationId: createContract
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [number, title, startDate, plannedCompletionDate, baselineContractSum]
+              properties:
+                number:
+                  type: string
+                  minLength: 2
+                  maxLength: 64
+                title:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+                startDate:
+                  type: string
+                  format: date
+                plannedCompletionDate:
+                  type: string
+                  format: date
+                defectLiabilityMonths:
+                  type: integer
+                  minimum: 0
+                  maximum: 120
+                baselineContractSum:
+                  type: integer
+                  minimum: 1
+                policy:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '201':
+          description: Kontrak draft dibuat (versi 0 baseline)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}:
+    get:
+      tags: [Contracts]
+      operationId: getContract
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Detail kontrak
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Contracts]
+      operationId: updateContract
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Kontrak draft diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/activate:
+    post:
+      tags: [Contracts]
+      operationId: activateContract
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedContractSum]
+              properties:
+                expectedContractSum:
+                  type: integer
+                  minimum: 1
+      responses:
+        '201':
+          description: Kontrak aktif; versi 0 disetujui; DP ESTABLISHED bila DP > 0
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/versions:
+    get:
+      tags: [Contracts]
+      operationId: listContractVersions
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Daftar versi kontrak
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/versions/{versionNo}:
+    get:
+      tags: [Contracts]
+      operationId: getContractVersion
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - name: versionNo
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: Detail versi kontrak
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/audit-events:
     get:
       tags: [Audit]
@@ -535,6 +817,20 @@ components:
         type: string
         minLength: 16
         maxLength: 128
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ContractId:
+      name: contractId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     MembershipId:
       name: membershipId
       in: path

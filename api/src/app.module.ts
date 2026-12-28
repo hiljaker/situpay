@@ -8,10 +8,12 @@ import { ObservabilityModule } from './platform/observability/observability.modu
 import { PrismaModule } from './platform/prisma/prisma.module';
 import { HealthController } from './health.controller';
 import { AuditModule } from './modules/audit/audit.module';
+import { ContractsModule } from './modules/contracts/contracts.module';
 import { IdentityModule } from './modules/identity/auth.module';
 import { InvitationsModule } from './modules/invitations/invitations.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
+import { ProjectsModule } from './modules/projects/projects.module';
 
 @Module({
   imports: [
@@ -28,6 +30,8 @@ import { OrganizationsModule } from './modules/organizations/organizations.modul
     OrganizationsModule,
     JobsModule,
     InvitationsModule,
+    ProjectsModule,
+    ContractsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: CsrfGuard }],

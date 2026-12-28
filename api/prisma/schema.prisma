@@ -40,6 +40,22 @@ enum JobStatus {
   FAILED
 }
 
+enum ContractStatus {
+  DRAFT
+  ACTIVE
+  CLOSED
+}
+
+enum MeasurementMode {
+  QUANTITY
+  WEIGHT
+}
+
+enum AdvanceEntryType {
+  ESTABLISHED
+  RECOVERED
+}
+
 model User {
   id                  String            @id @default(uuid()) @db.Uuid
   email               String            @unique @db.VarChar(320)
@@ -126,6 +142,7 @@ model Project {
   ownerOrg        Organization?        @relation("ProjectOwnerOrg", fields: [ownerOrgId], references: [id], onDelete: SetNull)
   invitations     Invitation[]
   ownerAccess     ProjectOwnerAccess[]
+  contracts       Contract[]
 
   @@unique([contractorOrgId, code])
   @@index([ownerOrgId])
@@ -234,4 +251,84 @@ model NumberSequence {
 
   @@id([contractId, series])
   @@map("number_sequences")
+}
+
+model Contract {
+  id                      String                @id @default(uuid()) @db.Uuid
+  projectId               String                @map("project_id") @db.Uuid
+  contractorOrgId         String                @map("contractor_org_id") @db.Uuid
+  number                  String                @db.VarChar(64)
+  title                   String                @db.VarChar(200)
+  status                  ContractStatus        @default(DRAFT)
+  baselineContractSum     BigInt                @map("baseline_contract_sum")
+  currentVersionId        String?               @map("current_version_id") @db.Uuid
+  currentVersionNo        Int                   @default(0) @map("current_version_no")
+  startDate               DateTime              @map("start_date") @db.Date
+  plannedCompletionDate   DateTime              @map("planned_completion_date") @db.Date
+  defectLiabilityMonths   Int                   @default(0) @map("defect_liability_months")
+  activatedAt             DateTime?             @map("activated_at") @db.Timestamptz(6)
+  activatedByUserId       String?               @map("activated_by_user_id") @db.Uuid
+  closedAt                DateTime?             @map("closed_at") @db.Timestamptz(6)
+  closedByUserId          String?               @map("closed_by_user_id") @db.Uuid
+  createdAt               DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  project                 Project               @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  versions                ContractVersion[]
+  sovItems                SovItem[]
+  advanceEntries          AdvanceLedgerEntry[]
+
+  @@unique([contractorOrgId, number])
+  @@index([projectId])
+  @@map("contracts")
+}
+
+model ContractVersion {
+  id                  String   @id @default(uuid()) @db.Uuid
+  contractId          String   @map("contract_id") @db.Uuid
+  versionNo           Int      @map("version_no")
+  contractSum         BigInt   @map("contract_sum")
+  policy              Json
+  sourceChangeOrderId String?  @map("source_change_order_id") @db.Uuid
+  effectiveDate       DateTime @map("effective_date") @db.Date
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  approvedAt          DateTime? @map("approved_at") @db.Timestamptz(6)
+  contract            Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@unique([contractId, versionNo])
+  @@map("contract_versions")
+}
+
+model SovItem {
+  id                  String          @id @default(uuid()) @db.Uuid
+  contractId          String          @map("contract_id") @db.Uuid
+  code                String          @db.VarChar(64)
+  description         String          @db.VarChar(500)
+  category            String?         @db.VarChar(100)
+  measurementMode     MeasurementMode @map("measurement_mode")
+  unit                String?         @db.VarChar(32)
+  quantity            Decimal?        @db.Decimal(18, 4)
+  unitRate            Decimal?        @map("unit_rate") @db.Decimal(18, 2)
+  amount              BigInt
+  addedInVersionNo    Int             @default(0) @map("added_in_version_no")
+  sourceChangeOrderId String?         @map("source_change_order_id") @db.Uuid
+  sortOrder           Int             @default(0) @map("sort_order")
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  contract            Contract        @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@unique([contractId, code])
+  @@map("sov_items")
+}
+
+model AdvanceLedgerEntry {
+  id              String           @id @default(uuid()) @db.Uuid
+  contractId      String           @map("contract_id") @db.Uuid
+  entryType       AdvanceEntryType @map("entry_type")
+  amount          BigInt
+  certificateId   String?          @map("certificate_id") @db.Uuid
+  occurredAt      DateTime         @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  createdByUserId String?          @map("created_by_user_id") @db.Uuid
+  contract        Contract         @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@index([contractId])
+  @@map("advance_ledger_entries")
 }
