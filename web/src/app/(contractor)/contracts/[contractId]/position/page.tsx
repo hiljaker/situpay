@@ -204,6 +204,22 @@ export default function ContractPositionPage() {
         >
           Periode termin
         </Button>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/advance-ledger`}
+          variant="outlined"
+          size="small"
+        >
+          Ledger DP
+        </Button>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/certificates`}
+          variant="outlined"
+          size="small"
+        >
+          Sertifikat & invoice
+        </Button>
       </Stack>
 
       <Paper sx={{ p: 2.5, mb: 3 }}>

@@ -88,6 +88,13 @@ interface VersionSovItem {
   sortOrder: number;
 }
 
+interface AdvanceLedgerSummary {
+  contractId: string;
+  advanceAmount: number;
+  advanceRecovered: number;
+  balance: number;
+}
+
 interface VersionSovResponse {
   contractId: string;
   versionNo: number;
@@ -197,6 +204,12 @@ export function ContractViewer({
     enabled: meQuery.isSuccess && contractId.length > 0,
     retry: false,
   });
+  const advanceLedgerQuery = useQuery({
+    queryKey: ['advance-ledger', contractId],
+    queryFn: () => apiFetch<AdvanceLedgerSummary>(`/api/v1/contracts/${contractId}/advance-ledger`),
+    enabled: variant === 'contractor' && meQuery.isSuccess && contractId.length > 0,
+    retry: false,
+  });
 
   if (meQuery.isLoading) {
     return (
@@ -272,9 +285,27 @@ export function ContractViewer({
 
       <Stack direction="row" spacing={1} sx={{ mb: 3, flexWrap: 'wrap' }}>
         {variant === 'owner' ? (
-          <Button component={Link} href="/portal" variant="outlined" size="small">
-            Kembali ke portal
-          </Button>
+          <>
+            <Button component={Link} href="/portal" variant="outlined" size="small">
+              Kembali ke portal
+            </Button>
+            <Button
+              component={Link}
+              href={`/portal/contracts/${contractId}/payment-applications`}
+              variant="outlined"
+              size="small"
+            >
+              Pengajuan
+            </Button>
+            <Button
+              component={Link}
+              href={`/portal/contracts/${contractId}/certificates`}
+              variant="outlined"
+              size="small"
+            >
+              Sertifikat
+            </Button>
+          </>
         ) : contract.status === 'DRAFT' ? (
           <>
             <Button
@@ -332,6 +363,14 @@ export function ContractViewer({
             </Button>
             <Button
               component={Link}
+              href={`/contracts/${contractId}/advance-ledger`}
+              variant="outlined"
+              size="small"
+            >
+              Ledger DP
+            </Button>
+            <Button
+              component={Link}
               href={`/contracts/${contractId}/payment-applications`}
               variant="outlined"
               size="small"
@@ -345,6 +384,14 @@ export function ContractViewer({
               size="small"
             >
               Addendum
+            </Button>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/certificates`}
+              variant="outlined"
+              size="small"
+            >
+              Sertifikat
             </Button>
           </>
         ) : null}
@@ -370,6 +417,14 @@ export function ContractViewer({
               label="Nilai kontrak baseline"
               value={formatRupiah(contract.baselineContractSum)}
             />
+            {variant === 'contractor' && contract.status !== 'DRAFT' && advanceLedgerQuery.data ? (
+              <InfoRow
+                label="DP (sisa / ditetapkan)"
+                value={`${formatRupiah(advanceLedgerQuery.data.balance)} / ${formatRupiah(
+                  advanceLedgerQuery.data.advanceAmount,
+                )}`}
+              />
+            ) : null}
             <InfoRow
               label="Versi aktif"
               value={`v${contract.currentVersionNo}${

@@ -1268,7 +1268,7 @@ paths:
     get:
       tags: [Billing]
       operationId: previewPaymentApplication
-      description: Estimasi engine dengan asumsi sertifikasi penuh atas klaim saat ini; tidak membuat sertifikat/ledger/dokumen.
+      description: Estimasi engine dengan asumsi sertifikasi penuh atas klaim saat ini; tidak membuat sertifikat/ledger/dokumen. Dapat dibaca kontraktor atau owner yang berhak atas pengajuan terkirim (owner hanya melihat pengajuan yang telah lolos review internal).
       parameters:
         - $ref: '#/components/parameters/ApplicationId'
       responses:
@@ -1461,6 +1461,55 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/contracts/{contractId}/advance-ledger:
+    get:
+      tags: [Billing]
+      operationId: getAdvanceLedger
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Ledger DP kontrak — entri ESTABLISHED/RECOVERED berurutan dengan saldo berjalan, total ditetapkan, dipulihkan, dan sisa (kontraktor; append-only)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdvanceLedgerView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/certificates:
+    get:
+      tags: [Billing]
+      operationId: listCertificates
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Daftar sertifikat/invoice kontrak (kontraktor; owner hanya proyek dengan akses)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CertificateView'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/certificates/{certificateId}:
+    get:
+      tags: [Billing]
+      operationId: getCertificate
+      parameters:
+        - $ref: '#/components/parameters/CertificateId'
+      responses:
+        '200':
+          description: Detail sertifikat (baris, adjustment, ringkasan pajak/DP/retensi, status bayar)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificateView'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/contracts/{contractId}/position:
     get:
       tags: [Billing]
@@ -2396,6 +2445,13 @@ components:
         format: uuid
     ApplicationId:
       name: applicationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CertificateId:
+      name: certificateId
       in: path
       required: true
       schema:
@@ -3782,6 +3838,155 @@ components:
             type: object
             additionalProperties: true
         adjustments:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    AdvanceLedgerView:
+      type: object
+      required: [contractId, advanceAmount, advanceRecovered, balance, entryCount, entries]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        advanceAmount:
+          type: integer
+          description: Σ entri ESTABLISHED
+        advanceRecovered:
+          type: integer
+          description: Σ entri RECOVERED
+        balance:
+          type: integer
+          description: Saldo DP = Σ ESTABLISHED − Σ RECOVERED (tidak negatif)
+        entryCount:
+          type: integer
+        entries:
+          type: array
+          items:
+            type: object
+            required: [id, entryType, amount, occurredAt, runningBalance]
+            properties:
+              id:
+                type: string
+                format: uuid
+              entryType:
+                type: string
+                enum: [ESTABLISHED, RECOVERED]
+              amount:
+                type: integer
+              occurredAt:
+                type: string
+                format: date-time
+              certificateId:
+                type: [string, 'null']
+                format: uuid
+              certificateNo:
+                type: [string, 'null']
+              invoiceNo:
+                type: [string, 'null']
+              certificateIssueDate:
+                type: [string, 'null']
+                format: date
+              runningBalance:
+                type: integer
+              createdByUserId:
+                type: [string, 'null']
+                format: uuid
+    CertificateView:
+      type: object
+      required:
+        [
+          id,
+          contractId,
+          kind,
+          certificateNo,
+          issueDate,
+          paymentStatus,
+          paidAmount,
+          outstanding,
+          netPayable,
+          currentWorkValue,
+          advanceRecovery,
+          retentionWithheld,
+          adjustmentsInDpp,
+          invoiceDpp,
+          ppnBase,
+          ppnAmount,
+          pphBase,
+          pphAmount,
+          ppnChargedToOwner,
+          pphDeducted,
+          adjustmentsPostTax,
+          lines,
+          adjustments,
+          documents,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        certificateNo:
+          type: string
+        invoiceNo:
+          type: [string, 'null']
+        kind:
+          type: string
+          enum: [PROGRESS, RETENTION_RELEASE]
+        issueDate:
+          type: string
+          format: date
+        dueDate:
+          type: [string, 'null']
+          format: date
+        paymentStatus:
+          type: string
+          enum: [UNPAID, PARTIALLY_PAID, PAID]
+        paidAmount:
+          type: integer
+        outstanding:
+          type: integer
+        netPayable:
+          type: integer
+        currentWorkValue:
+          type: integer
+        advanceRecovery:
+          type: integer
+        retentionWithheld:
+          type: integer
+        adjustmentsInDpp:
+          type: integer
+        invoiceDpp:
+          type: integer
+        ppnBase:
+          type: integer
+        ppnRateBp:
+          type: [integer, 'null']
+        ppnAmount:
+          type: integer
+        pphRateBp:
+          type: [integer, 'null']
+        pphAmount:
+          type: integer
+        ppnChargedToOwner:
+          type: integer
+        pphDeducted:
+          type: integer
+        adjustmentsPostTax:
+          type: integer
+        lines:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        adjustments:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        documents:
           type: array
           items:
             type: object

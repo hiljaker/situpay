@@ -145,7 +145,7 @@ export class PaymentApplicationsController {
 
   @Get('payment-applications/:applicationId/preview')
   @UseGuards(SessionAuthGuard, RolesGuard)
-  @Roles(...APPLICATION_WRITE_ROLES)
+  @Roles(...APPLICATION_WRITE_ROLES, 'OWNER_REVIEWER', 'OWNER_VIEWER')
   preview(
     @CurrentAuth() auth: AuthContext,
     @Param('applicationId') applicationId: string,

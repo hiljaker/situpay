@@ -44,6 +44,9 @@ export interface ApplicationLineView {
   prevCertifiedCumQty: string | null;
   prevCertifiedCumBp: number | null;
   prevCertifiedCumValue: number;
+  earnedCumQty: string | null;
+  earnedCumBp: number | null;
+  earnedCumValue: number;
   sortOrder: number;
 }
 
@@ -124,6 +127,16 @@ export interface PaymentApplicationView {
   ownerDecidedByUserId: string | null;
   certifiedByUserId: string | null;
   certifiedLines: CertifiedLineView[] | null;
+  certificate: CertificateSummaryView | null;
+}
+
+export interface CertificateSummaryView {
+  id: string;
+  certificateNo: string;
+  invoiceNo: string | null;
+  issueDate: string;
+  dueDate: string | null;
+  netPayable: number;
 }
 
 export interface ApplicationPreviewView {
@@ -234,6 +247,24 @@ function parseCertifiedLines(raw: Prisma.JsonValue | null): CertifiedLineView[] 
     });
   }
   return result;
+}
+
+function jsonBigInt(value: unknown): unknown {
+  if (typeof value === 'bigint') {
+    return value.toString();
+  }
+  if (Array.isArray(value)) {
+    return value.map((entry) => jsonBigInt(entry));
+  }
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(record)) {
+      result[key] = jsonBigInt(entry);
+    }
+    return result;
+  }
+  return value;
 }
 
 function todayGmt7(): string {
@@ -853,7 +884,16 @@ export class PaymentApplicationsService {
   }
 
   async preview(auth: AuthContext, applicationId: string): Promise<ApplicationPreviewView> {
-    const application = await this.findForContractor(auth, applicationId);
+    let application: ApplicationWithDetails;
+    if (auth.organizationType === 'OWNER') {
+      const visible = await this.findOwnerVisible(auth, applicationId);
+      application = await this.prisma.paymentApplication.findUniqueOrThrow({
+        where: { id: visible.id },
+        include: APPLICATION_INCLUDE,
+      });
+    } else {
+      application = await this.findForContractor(auth, applicationId);
+    }
     const revision = this.currentRevision(application);
     if (!revision) {
       throw ApiError.conflict(
@@ -1024,7 +1064,7 @@ export class PaymentApplicationsService {
       const revision = await tx.paymentApplicationRevision.findUniqueOrThrow({
         where: { id: revisionId },
         include: {
-          lines: { include: { sovItem: true } },
+          lines: { include: { sovItem: true }, orderBy: { sortOrder: 'asc' } },
           measurement: { include: { lines: true } },
           adjustments: { select: { id: true } },
         },
@@ -1404,6 +1444,10 @@ export class PaymentApplicationsService {
       ]);
     }
     const storedComment = comment.length > 0 ? comment : null;
+    const issueDateOnly = todayGmt7();
+    const issueDate = new Date(`${issueDateOnly}T00:00:00.000Z`);
+    const taxRuleSet =
+      dto.decision === 'CERTIFY' ? await this.taxRuleSets.resolveEffectiveRuleSet(issueDate) : null;
 
     await this.prisma.$transaction(async (tx) => {
       const candidate = await tx.paymentApplication.findFirst({
@@ -1417,7 +1461,7 @@ export class PaymentApplicationsService {
             },
           },
         },
-        select: { id: true, status: true },
+        select: { id: true, status: true, contractId: true },
       });
       if (!candidate) {
         throw ApiError.notFound('Pengajuan pembayaran tidak ditemukan');
@@ -1444,11 +1488,14 @@ export class PaymentApplicationsService {
         );
       }
       await tx.$queryRaw`
+        SELECT id FROM contracts WHERE id = ${candidate.contractId}::uuid FOR UPDATE
+      `;
+      await tx.$queryRaw`
         SELECT id FROM payment_applications WHERE id = ${candidate.id}::uuid FOR UPDATE
       `;
       const application = await tx.paymentApplication.findUniqueOrThrow({
         where: { id: candidate.id },
-        include: { contract: true },
+        include: { contract: true, period: true },
       });
       if (application.status !== 'OWNER_REVIEW') {
         throw ApiError.conflict(
@@ -1466,8 +1513,10 @@ export class PaymentApplicationsService {
       const revision = await tx.paymentApplicationRevision.findUniqueOrThrow({
         where: { id: revisionId },
         include: {
-          lines: { include: { sovItem: true } },
+          contractVersion: true,
+          lines: { include: { sovItem: true }, orderBy: { sortOrder: 'asc' } },
           measurement: { include: { lines: true } },
+          adjustments: { orderBy: { sortOrder: 'asc' } },
         },
       });
       const now = new Date();
@@ -1750,6 +1799,203 @@ export class PaymentApplicationsService {
         ]);
       }
 
+      if (application.period.status !== 'OPEN') {
+        throw ApiError.conflict('PERIOD_CLOSED', 'Periode sudah ditutup');
+      }
+      if (!taxRuleSet) {
+        throw new Error('Tax rule set tidak tersedia untuk sertifikasi');
+      }
+      const alreadyCertified = await tx.paymentCertificate.findUnique({
+        where: { applicationRevisionId: revision.id },
+        select: { id: true },
+      });
+      if (alreadyCertified) {
+        throw ApiError.conflict(
+          'APPLICATION_ALREADY_CERTIFIED',
+          'Revisi pengajuan ini sudah memiliki sertifikat',
+        );
+      }
+
+      const policy = normalizePolicy(revision.contractVersion.policy, {
+        allowIncompletePreset: true,
+      });
+      const advanceEntries = await tx.advanceLedgerEntry.findMany({
+        where: { contractId: application.contractId },
+        select: { entryType: true, amount: true },
+      });
+      let advanceAmount = 0n;
+      let advanceRecoveredTotal = 0n;
+      for (const entry of advanceEntries) {
+        if (entry.entryType === 'ESTABLISHED') {
+          advanceAmount += entry.amount;
+        } else {
+          advanceRecoveredTotal += entry.amount;
+        }
+      }
+      const withheldEntries = await tx.retentionLedgerEntry.findMany({
+        where: { contractId: application.contractId, entryType: 'WITHHELD' },
+        select: { amount: true },
+      });
+      const retentionWithheldTotal = withheldEntries.reduce((sum, entry) => sum + entry.amount, 0n);
+      const versionsUpToReferenced = await tx.contractVersion.findMany({
+        where: {
+          contractId: application.contractId,
+          versionNo: { lte: revision.contractVersion.versionNo },
+        },
+        select: { contractSum: true },
+      });
+      const retentionCapBasisContractSum = versionsUpToReferenced.reduce(
+        (max, version) => (version.contractSum > max ? version.contractSum : max),
+        revision.contractVersion.contractSum,
+      );
+      const normalizedByItem = new Map(
+        normalized.map((entry) => [entry.sovItemId, entry] as const),
+      );
+      const engineAdjustments: AdjustmentInput[] = revision.adjustments.map((adjustment) => ({
+        category: adjustment.category,
+        description: adjustment.description,
+        amount: adjustment.amount,
+        affectsInvoiceDpp: adjustment.affectsInvoiceDpp,
+        referenceCertificateId: adjustment.referenceCertificateId,
+      }));
+      const engineLines = revision.lines.map((line) => {
+        const certifiedLine = normalizedByItem.get(line.sovItemId);
+        if (!certifiedLine) {
+          throw new Error('Baris tersertifikasi tidak lengkap');
+        }
+        return {
+          itemId: line.sovItemId,
+          previousCertifiedCumValue: line.prevCertifiedCumValue,
+          certifiedCumValue: certifiedLine.certifiedCumValue,
+        };
+      });
+      const computation = computeProgressCertificate({
+        contractSum: revision.contractVersion.contractSum,
+        policy,
+        certifiedLines: engineLines,
+        ledger: {
+          advanceAmount,
+          advanceRecoveredTotal,
+          retentionWithheldTotal,
+          retentionCapBasisContractSum,
+        },
+        adjustments: engineAdjustments,
+        taxRuleSet,
+      });
+
+      const previousCertificate = await tx.paymentCertificate.findFirst({
+        where: { contractId: application.contractId, kind: 'PROGRESS' },
+        orderBy: [{ issueDate: 'desc' }, { createdAt: 'desc' }],
+        select: { id: true },
+      });
+      const pcSequence = await this.sequences.next(application.contractId, 'PC', tx);
+      const invoiceSequence = await this.sequences.next(application.contractId, 'INV', tx);
+      const certificateNo = `PC-${application.contract.number}-${pcSequence}`;
+      const invoiceNo = `INV-${application.contract.number}-${invoiceSequence}`;
+      const dueDate = new Date(issueDate.getTime() + policy.paymentTermsDays * 24 * 60 * 60 * 1000);
+      const snapshotObject = {
+        engine: jsonBigInt(computation),
+        adjustments: revision.adjustments.map((adjustment) => ({
+          category: adjustment.category,
+          description: adjustment.description,
+          amount: adjustment.amount.toString(),
+          affectsInvoiceDpp: adjustment.affectsInvoiceDpp,
+          referenceCertificateId: adjustment.referenceCertificateId,
+          metadata: adjustment.metadata,
+        })),
+        certifiedLines: normalized.map((entry) => ({
+          sovItemId: entry.sovItemId,
+          certifiedCumQty: entry.certifiedCumQty,
+          certifiedCumBp: entry.certifiedCumBp,
+          certifiedCumValue: entry.certifiedCumValue.toString(),
+          note: entry.note,
+        })),
+        policyPresetCode: policy.presetCode,
+        issueDate: issueDateOnly,
+      };
+      const certificate = await tx.paymentCertificate.create({
+        data: {
+          contractId: application.contractId,
+          contractVersionId: revision.contractVersionId,
+          periodId: application.periodId,
+          applicationId: application.id,
+          applicationRevisionId: revision.id,
+          previousCertificateId: previousCertificate?.id ?? null,
+          kind: 'PROGRESS',
+          certificateNo,
+          invoiceNo,
+          issueDate,
+          dueDate,
+          certifiedByUserId: auth.userId,
+          currentWorkValue: computation.currentWorkValue,
+          advanceRecovery: computation.advanceRecovery,
+          retentionWithheld: computation.retentionWithheld,
+          retentionCapBasisContractSum: computation.retentionCapBasisContractSum,
+          retentionCapAmount: computation.retentionCapAmount,
+          adjustmentsInDpp: computation.adjustmentsInDpp,
+          invoiceDpp: computation.invoiceDpp,
+          ppnBase: computation.ppnBase,
+          ppnAmount: computation.ppnAmount,
+          pphBase: computation.pphBase,
+          pphAmount: computation.pphAmount,
+          ppnChargedToOwner: computation.ppnChargedToOwner,
+          pphDeducted: computation.pphDeducted,
+          adjustmentsPostTax: computation.adjustmentsPostTax,
+          netPayable: computation.netPayable,
+          taxRuleSetId: taxRuleSet.id,
+          ppnRateBp: taxRuleSet.ppnRateBp,
+          ppnDppFactorNum: taxRuleSet.ppnDppFactorNum,
+          ppnDppFactorDen: taxRuleSet.ppnDppFactorDen,
+          pphCategory: computation.pphCategory,
+          pphRateBp: computation.pphRateBp,
+          snapshot: jsonBigInt(snapshotObject) as unknown as Prisma.InputJsonObject,
+          lines: {
+            create: revision.lines.map((line) => {
+              const certifiedLine = normalizedByItem.get(line.sovItemId);
+              if (!certifiedLine) {
+                throw new Error('Baris tersertifikasi tidak lengkap');
+              }
+              return {
+                sovItemId: line.sovItemId,
+                prevCertifiedCumQty: line.prevCertifiedCumQty,
+                prevCertifiedCumBp: line.prevCertifiedCumBp,
+                prevCertifiedCumValue: line.prevCertifiedCumValue,
+                certifiedCumQty:
+                  certifiedLine.certifiedCumQty === null
+                    ? null
+                    : new Prisma.Decimal(certifiedLine.certifiedCumQty),
+                certifiedCumBp: certifiedLine.certifiedCumBp,
+                certifiedCumValue: certifiedLine.certifiedCumValue,
+                currentValue: certifiedLine.certifiedCumValue - line.prevCertifiedCumValue,
+                note: certifiedLine.note,
+              };
+            }),
+          },
+        },
+      });
+      if (computation.advanceRecovery > 0n) {
+        await tx.advanceLedgerEntry.create({
+          data: {
+            contractId: application.contractId,
+            entryType: 'RECOVERED',
+            amount: computation.advanceRecovery,
+            certificateId: certificate.id,
+            createdByUserId: auth.userId,
+          },
+        });
+      }
+      if (computation.retentionWithheld > 0n) {
+        await tx.retentionLedgerEntry.create({
+          data: {
+            contractId: application.contractId,
+            entryType: 'WITHHELD',
+            amount: computation.retentionWithheld,
+            certificateId: certificate.id,
+            createdByUserId: auth.userId,
+          },
+        });
+      }
+
       const certifiedJson = normalized.map((entry) => ({
         sovItemId: entry.sovItemId,
         certifiedCumQty: entry.certifiedCumQty,
@@ -1789,6 +2035,38 @@ export class PaymentApplicationsService {
           comment: storedComment,
           lineCount: normalized.length,
           certifiedCumValue: totalCertifiedValue.toString(),
+          certificateId: certificate.id,
+          certificateNo,
+          invoiceNo,
+          netPayable: computation.netPayable.toString(),
+          ppnAmount: computation.ppnAmount.toString(),
+          pphAmount: computation.pphAmount.toString(),
+          advanceRecovery: computation.advanceRecovery.toString(),
+          retentionWithheld: computation.retentionWithheld.toString(),
+          dueDate: dueDate.toISOString().slice(0, 10),
+        },
+        client: tx,
+      });
+      await this.audit.record({
+        auth,
+        organizationId: application.contract.contractorOrgId,
+        entityType: 'PaymentCertificate',
+        entityId: certificate.id,
+        action: 'certificate.issued',
+        summary: `Sertifikat ${certificateNo} / invoice ${invoiceNo} diterbitkan`,
+        metadata: {
+          contractId: application.contractId,
+          applicationId: application.id,
+          applicationRevisionId: revision.id,
+          certificateNo,
+          invoiceNo,
+          issueDate: issueDateOnly,
+          dueDate: dueDate.toISOString().slice(0, 10),
+          netPayable: computation.netPayable.toString(),
+          taxRuleSetId: taxRuleSet.id,
+          ppnRateBp: taxRuleSet.ppnRateBp,
+          pphCategory: computation.pphCategory,
+          pphRateBp: computation.pphRateBp,
         },
         client: tx,
       });
@@ -1953,6 +2231,28 @@ export class PaymentApplicationsService {
     });
     const view = this.toView(application);
     view.latestDecision = await this.latestDecision(applicationId);
+    const certificate = await this.prisma.paymentCertificate.findFirst({
+      where: { applicationId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        certificateNo: true,
+        invoiceNo: true,
+        issueDate: true,
+        dueDate: true,
+        netPayable: true,
+      },
+    });
+    view.certificate = certificate
+      ? {
+          id: certificate.id,
+          certificateNo: certificate.certificateNo,
+          invoiceNo: certificate.invoiceNo,
+          issueDate: certificate.issueDate.toISOString().slice(0, 10),
+          dueDate: certificate.dueDate ? certificate.dueDate.toISOString().slice(0, 10) : null,
+          netPayable: toMoney(certificate.netPayable),
+        }
+      : null;
     return view;
   }
 
@@ -1987,6 +2287,9 @@ export class PaymentApplicationsService {
   }
 
   private toRevisionView(revision: RevisionWithDetails): ApplicationRevisionView {
+    const earnedByItem = new Map(
+      revision.measurement.lines.map((line) => [line.sovItemId, line] as const),
+    );
     return {
       id: revision.id,
       revisionNo: revision.revisionNo,
@@ -2003,25 +2306,31 @@ export class PaymentApplicationsService {
           const orderDiff = a.sortOrder - b.sortOrder;
           return orderDiff !== 0 ? orderDiff : a.sovItem.code.localeCompare(b.sovItem.code);
         })
-        .map((line) => ({
-          id: line.id,
-          sovItemId: line.sovItemId,
-          code: line.sovItem.code,
-          description: line.sovItem.description,
-          category: line.sovItem.category,
-          measurementMode: line.sovItem.measurementMode,
-          unit: line.sovItem.unit,
-          quantity: line.sovItem.quantity?.toString() ?? null,
-          unitRate: line.sovItem.unitRate?.toString() ?? null,
-          itemAmount: toMoney(line.sovItem.amount),
-          claimedCumQty: line.claimedCumQty?.toString() ?? null,
-          claimedCumBp: line.claimedCumBp,
-          claimedCumValue: toMoney(line.claimedCumValue),
-          prevCertifiedCumQty: line.prevCertifiedCumQty?.toString() ?? null,
-          prevCertifiedCumBp: line.prevCertifiedCumBp,
-          prevCertifiedCumValue: toMoney(line.prevCertifiedCumValue),
-          sortOrder: line.sortOrder,
-        })),
+        .map((line) => {
+          const earned = earnedByItem.get(line.sovItemId);
+          return {
+            id: line.id,
+            sovItemId: line.sovItemId,
+            code: line.sovItem.code,
+            description: line.sovItem.description,
+            category: line.sovItem.category,
+            measurementMode: line.sovItem.measurementMode,
+            unit: line.sovItem.unit,
+            quantity: line.sovItem.quantity?.toString() ?? null,
+            unitRate: line.sovItem.unitRate?.toString() ?? null,
+            itemAmount: toMoney(line.sovItem.amount),
+            claimedCumQty: line.claimedCumQty?.toString() ?? null,
+            claimedCumBp: line.claimedCumBp,
+            claimedCumValue: toMoney(line.claimedCumValue),
+            prevCertifiedCumQty: line.prevCertifiedCumQty?.toString() ?? null,
+            prevCertifiedCumBp: line.prevCertifiedCumBp,
+            prevCertifiedCumValue: toMoney(line.prevCertifiedCumValue),
+            earnedCumQty: earned?.cumQty?.toString() ?? null,
+            earnedCumBp: earned?.cumPercentBp ?? null,
+            earnedCumValue: toMoney(earned?.earnedCumValue ?? 0n),
+            sortOrder: line.sortOrder,
+          };
+        }),
       adjustments: revision.adjustments.map((adjustment) => this.toAdjustmentView(adjustment)),
     };
   }
@@ -2078,6 +2387,7 @@ export class PaymentApplicationsService {
       ownerDecidedByUserId: application.ownerDecidedByUserId,
       certifiedByUserId: application.certifiedByUserId,
       certifiedLines: parseCertifiedLines(application.certifiedLines),
+      certificate: null,
     };
   }
 }

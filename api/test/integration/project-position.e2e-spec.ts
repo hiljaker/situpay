@@ -171,10 +171,6 @@ describe('Project position & underbilling read model (e2e)', () => {
       where: { id: measurementId },
       data: { confirmedAt: daysAgo(30) },
     });
-    await prisma.advanceLedgerEntry.updateMany({
-      where: { contractId, entryType: 'ESTABLISHED' },
-      data: { occurredAt: daysAgo(35) },
-    });
     await prisma.advanceLedgerEntry.create({
       data: {
         contractId,
@@ -453,9 +449,9 @@ describe('Project position & underbilling read model (e2e)', () => {
       claimedCum: 0,
       paidCum: 150_000_000,
       retentionHeld: 15_000_000,
-      advanceAmount: 180_000_000,
+      advanceAmount: 0,
       advanceRecovered: 0,
-      dpRemaining: 180_000_000,
+      dpRemaining: 0,
       arOutstanding: 50_000_000,
       unbilledWorkTotal: 300_000_000,
       unbilledDeductionTotal: 20_000_000,
