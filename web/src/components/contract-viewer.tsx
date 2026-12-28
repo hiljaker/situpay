@@ -313,14 +313,32 @@ export function ContractViewer({
           </Button>
         )}
         {variant === 'contractor' ? (
-          <Button
-            component={Link}
-            href={`/contracts/${contractId}/change-orders`}
-            variant="outlined"
-            size="small"
-          >
-            Addendum
-          </Button>
+          <>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/periods`}
+              variant="outlined"
+              size="small"
+            >
+              Periode termin
+            </Button>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/position`}
+              variant="outlined"
+              size="small"
+            >
+              Posisi & underbilling
+            </Button>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/change-orders`}
+              variant="outlined"
+              size="small"
+            >
+              Addendum
+            </Button>
+          </>
         ) : null}
       </Stack>
 

@@ -9,6 +9,7 @@ import { PrismaModule } from './platform/prisma/prisma.module';
 import { HealthController } from './health.controller';
 import { ApprovalsModule } from './modules/approvals/approvals.module';
 import { AuditModule } from './modules/audit/audit.module';
+import { BillingModule } from './modules/billing/billing.module';
 import { ContractsModule } from './modules/contracts/contracts.module';
 import { IdentityModule } from './modules/identity/auth.module';
 import { InvitationsModule } from './modules/invitations/invitations.module';
@@ -35,6 +36,7 @@ import { ProjectsModule } from './modules/projects/projects.module';
     InvitationsModule,
     ProjectsModule,
     ContractsModule,
+    BillingModule,
     PolicyPresetsModule,
   ],
   controllers: [HealthController],
