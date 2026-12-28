@@ -29,9 +29,13 @@ describe('tax rule set helpers', () => {
   it('treats effective_from as inclusive and effective_to as exclusive', () => {
     const ruleSets = [oldRuleSet, seedRuleSet];
     expect(selectTaxRuleSet(ruleSets, new Date('2025-06-15T00:00:00.000Z')).code).toBe('ID_2025');
-    expect(selectTaxRuleSet(ruleSets, new Date('2026-01-01T00:00:00.000Z')).code).toBe('ID_2026');
+    expect(selectTaxRuleSet(ruleSets, new Date('2026-01-01T00:00:00.000Z')).code).toBe(
+      'ID_2026_V1',
+    );
     expect(isTaxRuleSetEffectiveOn(oldRuleSet, new Date('2026-01-01T00:00:00.000Z'))).toBe(false);
-    expect(selectTaxRuleSet(ruleSets, new Date('2030-12-31T00:00:00.000Z')).code).toBe('ID_2026');
+    expect(selectTaxRuleSet(ruleSets, new Date('2030-12-31T00:00:00.000Z')).code).toBe(
+      'ID_2026_V1',
+    );
   });
 
   it('throws TAX_RULE_SET_NOT_FOUND when no rule set covers the date', () => {

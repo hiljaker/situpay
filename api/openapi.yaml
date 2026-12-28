@@ -998,6 +998,116 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/tax-rule-sets:
+    get:
+      tags: [Tax]
+      operationId: listTaxRuleSets
+      responses:
+        '200':
+          description: Daftar tax rule set (seed + custom)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TaxRuleSetView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Tax]
+      operationId: createTaxRuleSet
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaxRuleSetInput'
+      responses:
+        '201':
+          description: Rule set dibuat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaxRuleSetView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: TAX_RULE_SET_OVERLAP atau TAX_RULE_SET_CODE_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/tax-rule-sets/effective:
+    get:
+      tags: [Tax]
+      operationId: getEffectiveTaxRuleSet
+      parameters:
+        - name: date
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}-\d{2}$'
+          description: Tanggal pajak (default hari ini GMT+7)
+      responses:
+        '200':
+          description: Rule set yang berlaku pada tanggal tersebut
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaxRuleSetView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: TAX_RULE_SET_NOT_FOUND atau TAX_RULE_SET_OVERLAP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/tax-rule-sets/{ruleSetId}:
+    patch:
+      tags: [Tax]
+      operationId: updateTaxRuleSet
+      parameters:
+        - name: ruleSetId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Rule set diperbarui (hanya jika belum dirujuk sertifikat)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaxRuleSetView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: TAX_RULE_SET_IN_USE atau TAX_RULE_SET_OVERLAP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/contracts/{contractId}/position:
     get:
       tags: [Billing]
@@ -3077,5 +3187,100 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PositionItemView'
+    TaxRuleSetView:
+      type: object
+      required:
+        [
+          id,
+          code,
+          name,
+          effectiveFrom,
+          effectiveTo,
+          ppnRateBp,
+          ppnDppFactorNum,
+          ppnDppFactorDen,
+          pphRatesBp,
+          notes,
+          sourceUrl,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        effectiveFrom:
+          type: string
+          format: date
+        effectiveTo:
+          type: [string, 'null']
+          format: date
+        ppnRateBp:
+          type: integer
+        ppnDppFactorNum:
+          type: integer
+        ppnDppFactorDen:
+          type: integer
+        pphRatesBp:
+          type: object
+          required: [SMALL_SBU, OTHER_SBU, NO_SBU, INTEGRATED_SBU]
+          properties:
+            SMALL_SBU:
+              type: integer
+            OTHER_SBU:
+              type: integer
+            NO_SBU:
+              type: integer
+            INTEGRATED_SBU:
+              type: integer
+        notes:
+          type: [string, 'null']
+        sourceUrl:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    TaxRuleSetInput:
+      type: object
+      required: [code, name, effectiveFrom, ppnRateBp, ppnDppFactorNum, ppnDppFactorDen, pphRatesBp]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z0-9_]{3,64}$'
+        name:
+          type: string
+          minLength: 2
+          maxLength: 200
+        effectiveFrom:
+          type: string
+          format: date
+        effectiveTo:
+          type: [string, 'null']
+          format: date
+        ppnRateBp:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        ppnDppFactorNum:
+          type: integer
+          minimum: 0
+        ppnDppFactorDen:
+          type: integer
+          minimum: 1
+        pphRatesBp:
+          type: object
+          additionalProperties:
+            type: integer
+        notes:
+          type: string
+        sourceUrl:
+          type: string
 security:
   - cookieAuth: []
