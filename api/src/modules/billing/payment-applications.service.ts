@@ -14,11 +14,14 @@ import {
 import { normalizePolicy } from '../../domain/policy';
 import { ApiError, type ErrorDetail } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
+import { ApprovalsService } from '../approvals/approvals.service';
+import type { ApprovalRequestView } from '../approvals/approvals.service';
 import { AuditService } from '../audit/audit.service';
 import { NumberSequenceService } from '../contracts/number-sequence.service';
 import type { AuthContext } from '../identity/auth.types';
 import { TaxRuleSetsService } from '../tax/tax-rule-sets.service';
 import type {
+  CreateApplicationRevisionDto,
   ListPaymentApplicationsQueryDto,
   UpdateApplicationDraftDto,
 } from './dto/payment-applications.dto';
@@ -200,6 +203,7 @@ export class PaymentApplicationsService {
     private readonly audit: AuditService,
     private readonly sequences: NumberSequenceService,
     private readonly taxRuleSets: TaxRuleSetsService,
+    private readonly approvals: ApprovalsService,
   ) {}
 
   async createDraft(auth: AuthContext, periodId: string): Promise<PaymentApplicationView> {
@@ -871,6 +875,413 @@ export class PaymentApplicationsService {
       }),
       adjustments: revision.adjustments.map((adjustment) => this.toAdjustmentView(adjustment)),
     };
+  }
+
+  async submit(auth: AuthContext, applicationId: string): Promise<ApprovalRequestView> {
+    const existing = await this.findForContractor(auth, applicationId);
+    if (existing.status !== 'DRAFT') {
+      throw ApiError.conflict(
+        'APPLICATION_STATE_CONFLICT',
+        `Pengajuan berstatus ${existing.status} tidak dapat disubmit`,
+      );
+    }
+    const requestId = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM billing_periods WHERE id = ${existing.periodId}::uuid FOR UPDATE
+      `;
+      await tx.$queryRaw`
+        SELECT id FROM payment_applications WHERE id = ${existing.id}::uuid FOR UPDATE
+      `;
+      const period = await tx.billingPeriod.findUniqueOrThrow({ where: { id: existing.periodId } });
+      if (period.status !== 'OPEN') {
+        throw ApiError.conflict('PERIOD_CLOSED', 'Periode sudah ditutup');
+      }
+      const application = await tx.paymentApplication.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: { contract: true },
+      });
+      if (application.status !== 'DRAFT') {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          `Pengajuan berstatus ${application.status} tidak dapat disubmit`,
+        );
+      }
+      const revisionId = application.currentRevisionId;
+      if (!revisionId) {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          'Revisi aktif pengajuan tidak ditemukan',
+        );
+      }
+      const revision = await tx.paymentApplicationRevision.findUniqueOrThrow({
+        where: { id: revisionId },
+        include: {
+          lines: { include: { sovItem: true } },
+          measurement: { include: { lines: true } },
+          adjustments: { select: { id: true } },
+        },
+      });
+      const staleFlags = await this.computeStaleFlags(tx, {
+        periodId: application.periodId,
+        contractVersionId: revision.contractVersionId,
+        measurementId: revision.measurementId,
+        contractCurrentVersionId: application.contract.currentVersionId,
+      });
+      if (staleFlags.length > 0) {
+        throw ApiError.conflict(
+          'APPLICATION_STALE',
+          'Pengajuan memakai data yang sudah stale; refresh revisi sebelum submit',
+          [{ field: 'staleFlags', reason: 'stale_application', flags: staleFlags }],
+        );
+      }
+      if (revision.measurement.status !== 'CONFIRMED') {
+        throw ApiError.conflict(
+          'MEASUREMENT_NOT_CONFIRMED',
+          'Pengajuan membutuhkan pengukuran berstatus CONFIRMED',
+        );
+      }
+      this.validateClaimBoundsForSubmit(revision);
+
+      const approval = await this.approvals.requestApproval(
+        {
+          organizationId: auth.organizationId,
+          entityType: 'PAYMENT_APPLICATION',
+          entityId: application.id,
+        },
+        tx,
+      );
+      const now = new Date();
+      await tx.paymentApplication.update({
+        where: { id: application.id },
+        data: { status: 'INTERNAL_REVIEW', submittedAt: now, updatedAt: now },
+      });
+      const claimedTotal = revision.lines.reduce((sum, line) => sum + line.claimedCumValue, 0n);
+      await this.audit.record({
+        auth,
+        entityType: 'PaymentApplication',
+        entityId: application.id,
+        action: 'payment_application.submitted',
+        summary: `Pengajuan ${application.number} revisi ${revision.revisionNo} disubmit ke approval internal`,
+        metadata: {
+          contractId: application.contractId,
+          periodId: application.periodId,
+          revisionNo: revision.revisionNo,
+          approvalRequestId: approval.id,
+          approvalRevisionNo: approval.revisionNo,
+          claimedCumValue: claimedTotal.toString(),
+          lineCount: revision.lines.length,
+          adjustmentCount: revision.adjustments.length,
+        },
+        client: tx,
+      });
+      return approval.id;
+    });
+    return this.approvals.get(auth, requestId);
+  }
+
+  async createRevision(
+    auth: AuthContext,
+    applicationId: string,
+    dto: CreateApplicationRevisionDto,
+  ): Promise<PaymentApplicationView> {
+    const existing = await this.findForContractor(auth, applicationId);
+    if (existing.status !== 'CHANGES_REQUESTED') {
+      throw ApiError.conflict(
+        'APPLICATION_STATE_CONFLICT',
+        `Revisi hanya dapat dibuat dari status CHANGES_REQUESTED (saat ini ${existing.status})`,
+      );
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM billing_periods WHERE id = ${existing.periodId}::uuid FOR UPDATE
+      `;
+      const period = await tx.billingPeriod.findUniqueOrThrow({ where: { id: existing.periodId } });
+      if (period.status !== 'OPEN') {
+        throw ApiError.conflict('PERIOD_CLOSED', 'Periode sudah ditutup');
+      }
+      await tx.$queryRaw`
+        SELECT id FROM payment_applications WHERE id = ${existing.id}::uuid FOR UPDATE
+      `;
+      const application = await tx.paymentApplication.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: { contract: true },
+      });
+      if (application.status !== 'CHANGES_REQUESTED') {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          `Revisi hanya dapat dibuat dari status CHANGES_REQUESTED (saat ini ${application.status})`,
+        );
+      }
+      const currentRevisionId = application.currentRevisionId;
+      if (!currentRevisionId) {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          'Revisi aktif pengajuan tidak ditemukan',
+        );
+      }
+      const previous = await tx.paymentApplicationRevision.findUniqueOrThrow({
+        where: { id: currentRevisionId },
+        include: { lines: true, adjustments: true },
+      });
+      const latest = await tx.paymentApplicationRevision.findFirst({
+        where: { applicationId: application.id },
+        orderBy: { revisionNo: 'desc' },
+        select: { revisionNo: true },
+      });
+      const nextRevisionNo = (latest?.revisionNo ?? previous.revisionNo) + 1;
+      const staleFlags = await this.computeStaleFlags(tx, {
+        periodId: application.periodId,
+        contractVersionId: previous.contractVersionId,
+        measurementId: previous.measurementId,
+        contractCurrentVersionId: application.contract.currentVersionId,
+      });
+      const changeReason = dto.reason.trim();
+      const created = await tx.paymentApplicationRevision.create({
+        data: {
+          applicationId: application.id,
+          revisionNo: nextRevisionNo,
+          contractVersionId: previous.contractVersionId,
+          measurementId: previous.measurementId,
+          changeReason,
+          staleFlags,
+          createdByUserId: auth.userId,
+          lines: {
+            create: previous.lines.map((line) => ({
+              sovItemId: line.sovItemId,
+              claimedCumQty: line.claimedCumQty,
+              claimedCumBp: line.claimedCumBp,
+              claimedCumValue: line.claimedCumValue,
+              prevCertifiedCumQty: line.prevCertifiedCumQty,
+              prevCertifiedCumBp: line.prevCertifiedCumBp,
+              prevCertifiedCumValue: line.prevCertifiedCumValue,
+              sortOrder: line.sortOrder,
+            })),
+          },
+          adjustments: {
+            create: previous.adjustments.map((adjustment) => ({
+              category: adjustment.category,
+              description: adjustment.description,
+              amount: adjustment.amount,
+              affectsInvoiceDpp: adjustment.affectsInvoiceDpp,
+              referenceCertificateId: adjustment.referenceCertificateId,
+              metadata:
+                adjustment.metadata === null
+                  ? undefined
+                  : (adjustment.metadata as Prisma.InputJsonValue),
+              sortOrder: adjustment.sortOrder,
+            })),
+          },
+        },
+      });
+      const now = new Date();
+      await tx.paymentApplication.update({
+        where: { id: application.id },
+        data: {
+          status: 'DRAFT',
+          currentRevisionId: created.id,
+          currentRevisionNo: nextRevisionNo,
+          submittedAt: null,
+          updatedAt: now,
+        },
+      });
+      await this.audit.record({
+        auth,
+        entityType: 'PaymentApplication',
+        entityId: application.id,
+        action: 'payment_application.revised',
+        summary: `Revisi ${nextRevisionNo} pengajuan ${application.number} dibuat`,
+        metadata: {
+          contractId: application.contractId,
+          periodId: application.periodId,
+          previousRevisionId: previous.id,
+          previousRevisionNo: previous.revisionNo,
+          revisionNo: nextRevisionNo,
+          changeReason,
+          staleFlags,
+        },
+        client: tx,
+      });
+    });
+    return this.viewById(existing.id);
+  }
+
+  async cancel(auth: AuthContext, applicationId: string): Promise<PaymentApplicationView> {
+    const cancellableStatuses: PaymentApplicationStatus[] = [
+      'DRAFT',
+      'INTERNAL_REVIEW',
+      'CHANGES_REQUESTED',
+      'OWNER_REVIEW',
+    ];
+    const existing = await this.findForContractor(auth, applicationId);
+    if (!cancellableStatuses.includes(existing.status)) {
+      throw ApiError.conflict(
+        'APPLICATION_STATE_CONFLICT',
+        `Pengajuan berstatus ${existing.status} tidak dapat dibatalkan`,
+      );
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM payment_applications WHERE id = ${existing.id}::uuid FOR UPDATE
+      `;
+      const application = await tx.paymentApplication.findUniqueOrThrow({
+        where: { id: existing.id },
+      });
+      if (!cancellableStatuses.includes(application.status)) {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          `Pengajuan berstatus ${application.status} tidak dapat dibatalkan`,
+        );
+      }
+      const now = new Date();
+      const openRequests = await tx.approvalRequest.findMany({
+        where: {
+          organizationId: auth.organizationId,
+          entityType: 'PAYMENT_APPLICATION',
+          entityId: application.id,
+          status: 'IN_PROGRESS',
+        },
+        select: { id: true },
+      });
+      if (openRequests.length > 0) {
+        const requestIds = openRequests.map((request) => request.id);
+        await tx.approvalStep.updateMany({
+          where: { requestId: { in: requestIds }, status: 'PENDING' },
+          data: { status: 'SKIPPED' },
+        });
+        await tx.approvalRequest.updateMany({
+          where: { id: { in: requestIds } },
+          data: { status: 'CANCELLED', closedAt: now },
+        });
+      }
+      await tx.paymentApplication.update({
+        where: { id: application.id },
+        data: { status: 'CANCELLED', updatedAt: now },
+      });
+      await this.audit.record({
+        auth,
+        entityType: 'PaymentApplication',
+        entityId: application.id,
+        action: 'payment_application.cancelled',
+        summary: `Pengajuan ${application.number} dibatalkan`,
+        metadata: {
+          contractId: application.contractId,
+          periodId: application.periodId,
+          cancelledApprovalRequestIds: openRequests.map((request) => request.id),
+        },
+        client: tx,
+      });
+    });
+    return this.viewById(existing.id);
+  }
+
+  private validateClaimBoundsForSubmit(revision: {
+    lines: {
+      sovItem: {
+        id: string;
+        code: string;
+        measurementMode: 'QUANTITY' | 'WEIGHT';
+      };
+      claimedCumQty: Prisma.Decimal | null;
+      claimedCumBp: number | null;
+      prevCertifiedCumQty: Prisma.Decimal | null;
+      prevCertifiedCumBp: number | null;
+    }[];
+    measurement: {
+      lines: { sovItemId: string; cumQty: Prisma.Decimal | null; cumPercentBp: number | null }[];
+    };
+    adjustments: { id: string }[];
+  }): void {
+    const earnedByItem = new Map(
+      revision.measurement.lines.map((line) => [line.sovItemId, line] as const),
+    );
+    const aboveDetails: ErrorDetail[] = [];
+    const belowDetails: ErrorDetail[] = [];
+    let hasNewClaim = revision.adjustments.length > 0;
+    for (let index = 0; index < revision.lines.length; index += 1) {
+      const line = revision.lines[index];
+      if (!line) {
+        continue;
+      }
+      const item = line.sovItem;
+      const earnedLine = earnedByItem.get(item.id);
+      if (item.measurementMode === 'QUANTITY') {
+        const claimedQty = line.claimedCumQty
+          ? parseScaledDecimal(line.claimedCumQty.toString(), 4)
+          : 0n;
+        const earnedQty = earnedLine?.cumQty
+          ? parseScaledDecimal(earnedLine.cumQty.toString(), 4)
+          : 0n;
+        const prevQty = line.prevCertifiedCumQty
+          ? parseScaledDecimal(line.prevCertifiedCumQty.toString(), 4)
+          : 0n;
+        if (claimedQty > earnedQty) {
+          aboveDetails.push({
+            field: `lines.${index}.claimedCumQty`,
+            reason: 'above_earned',
+            code: item.code,
+            earnedProgress: earnedLine?.cumQty?.toString() ?? '0',
+            value: line.claimedCumQty?.toString() ?? '0',
+          });
+        }
+        if (claimedQty < prevQty) {
+          belowDetails.push({
+            field: `lines.${index}.claimedCumQty`,
+            reason: 'below_certified',
+            code: item.code,
+            certifiedProgress: line.prevCertifiedCumQty?.toString() ?? '0',
+            value: line.claimedCumQty?.toString() ?? '0',
+          });
+        }
+        if (claimedQty > prevQty) {
+          hasNewClaim = true;
+        }
+      } else {
+        const claimedBp = line.claimedCumBp ?? 0;
+        const earnedBp = earnedLine?.cumPercentBp ?? 0;
+        const prevBp = line.prevCertifiedCumBp ?? 0;
+        if (claimedBp > earnedBp) {
+          aboveDetails.push({
+            field: `lines.${index}.claimedCumBp`,
+            reason: 'above_earned',
+            code: item.code,
+            earnedProgress: earnedBp,
+            value: claimedBp,
+          });
+        }
+        if (claimedBp < prevBp) {
+          belowDetails.push({
+            field: `lines.${index}.claimedCumBp`,
+            reason: 'below_certified',
+            code: item.code,
+            certifiedProgress: prevBp,
+            value: claimedBp,
+          });
+        }
+        if (claimedBp > prevBp) {
+          hasNewClaim = true;
+        }
+      }
+    }
+    if (aboveDetails.length > 0) {
+      throw ApiError.conflict(
+        'CLAIM_ABOVE_EARNED',
+        'Klaim kumulatif melebihi earned pengukuran',
+        aboveDetails,
+      );
+    }
+    if (belowDetails.length > 0) {
+      throw ApiError.conflict(
+        'CLAIM_BELOW_CERTIFIED',
+        'Klaim kumulatif tidak boleh di bawah progres tersertifikasi',
+        belowDetails,
+      );
+    }
+    if (!hasNewClaim) {
+      throw ApiError.conflict(
+        'EMPTY_CLAIM',
+        'Pengajuan membutuhkan minimal satu klaim baru di atas prev certified atau minimal satu adjustment',
+      );
+    }
   }
 
   private async computeStaleFlags(

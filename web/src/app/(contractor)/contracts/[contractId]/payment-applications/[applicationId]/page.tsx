@@ -8,6 +8,10 @@ import {
   Alert,
   Box,
   Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   FormControlLabel,
   MenuItem,
   Paper,
@@ -22,7 +26,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
 import type { MeasurementView } from '@/lib/measurements';
 import { bpToPercentInput, percentInputToBp } from '@/lib/policy';
@@ -196,6 +200,8 @@ export default function PaymentApplicationPage() {
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [apiError, setApiError] = useState<{ message: string; details: string[] } | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [revisionDialog, setRevisionDialog] = useState<{ reason: string } | null>(null);
+  const [revisionError, setRevisionError] = useState<string | null>(null);
 
   const meQuery = useQuery({
     queryKey: ['me'],
@@ -336,6 +342,91 @@ export default function PaymentApplicationPage() {
     },
   });
 
+  const submitMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<{ id: string; revisionNo: number }>(
+        `/api/v1/payment-applications/${applicationId}/submit`,
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': createIdempotencyKey('submit-pa') },
+          body: {},
+        },
+      ),
+    onSuccess: async (approval) => {
+      setApiError(null);
+      setFormErrors([]);
+      setSuccessMessage(
+        `Pengajuan disubmit ke approval internal (siklus ${approval.revisionNo}). Pantau di menu Approval.`,
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['payment-application', applicationId] }),
+        queryClient.invalidateQueries({ queryKey: ['payment-applications', contractId] }),
+        queryClient.invalidateQueries({ queryKey: ['payment-application-preview', applicationId] }),
+        queryClient.invalidateQueries({ queryKey: ['approvals', 'pending'] }),
+      ]);
+    },
+    onError: (error) => {
+      setSuccessMessage(null);
+      setApiError({
+        message:
+          error instanceof ApiClientError ? error.message : 'Pengajuan tidak dapat disubmit.',
+        details: describeDetails(error instanceof ApiClientError ? error.details : undefined),
+      });
+    },
+  });
+
+  const revisionMutation = useMutation({
+    mutationFn: (reason: string) =>
+      apiFetch<PaymentApplication>(`/api/v1/payment-applications/${applicationId}/revisions`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': createIdempotencyKey('revision-pa') },
+        body: { reason },
+      }),
+    onSuccess: async (revised) => {
+      setRevisionDialog(null);
+      setRevisionError(null);
+      setApiError(null);
+      setSuccessMessage(
+        `Revisi ${revised.currentRevisionNo} dibuat sebagai DRAFT; revisi lama tetap tersimpan.`,
+      );
+      queryClient.setQueryData(['payment-application', applicationId], revised);
+      await queryClient.invalidateQueries({ queryKey: ['payment-application', applicationId] });
+    },
+    onError: (error) => {
+      setRevisionError(
+        error instanceof ApiClientError ? error.message : 'Revisi tidak dapat dibuat.',
+      );
+    },
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<PaymentApplication>(`/api/v1/payment-applications/${applicationId}/cancel`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': createIdempotencyKey('cancel-pa') },
+        body: {},
+      }),
+    onSuccess: async (cancelled) => {
+      setApiError(null);
+      setFormErrors([]);
+      setSuccessMessage(`Pengajuan ${cancelled.number} dibatalkan.`);
+      queryClient.setQueryData(['payment-application', applicationId], cancelled);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['payment-application', applicationId] }),
+        queryClient.invalidateQueries({ queryKey: ['payment-applications', contractId] }),
+        queryClient.invalidateQueries({ queryKey: ['approvals', 'pending'] }),
+      ]);
+    },
+    onError: (error) => {
+      setSuccessMessage(null);
+      setApiError({
+        message:
+          error instanceof ApiClientError ? error.message : 'Pengajuan tidak dapat dibatalkan.',
+        details: describeDetails(error instanceof ApiClientError ? error.details : undefined),
+      });
+    },
+  });
+
   if (meQuery.isLoading || appQuery.isLoading) {
     return (
       <Box sx={{ maxWidth: 1120, mx: 'auto', px: 2, py: 5 }}>
@@ -378,6 +469,9 @@ export default function PaymentApplicationPage() {
     canWriteRole &&
     (application.status === 'DRAFT' || application.status === 'CHANGES_REQUESTED') &&
     !periodClosed;
+  const isCancellable =
+    canWriteRole &&
+    ['DRAFT', 'INTERNAL_REVIEW', 'CHANGES_REQUESTED', 'OWNER_REVIEW'].includes(application.status);
   const earnedByItem = new Map(
     (measurementQuery.data?.lines ?? []).map((line) => [line.sovItemId, line] as const),
   );
@@ -445,10 +539,95 @@ export default function PaymentApplicationPage() {
             Pengajuan perlu direfresh sebelum dapat disubmit.
           </Alert>
         ) : null}
+        {application.status === 'INTERNAL_REVIEW' ? (
+          <Alert severity="info">
+            Menunggu approval internal berurutan: Project Manager lalu Finance AR.
+          </Alert>
+        ) : null}
+        {application.status === 'OWNER_REVIEW' ? (
+          <Alert severity="info">
+            Lolos approval internal dan menunggu keputusan Owner Reviewer.
+          </Alert>
+        ) : null}
+        {application.status === 'CHANGES_REQUESTED' ? (
+          <Alert severity="warning">
+            Pengajuan diminta perubahan. Perbarui draft bila perlu, lalu buat revisi baru (alasan
+            wajib) untuk mengajukan ulang.
+          </Alert>
+        ) : null}
+        {application.status === 'CERTIFIED' ? (
+          <Alert severity="success">Pengajuan sudah disertifikasi owner.</Alert>
+        ) : null}
+        {application.status === 'REJECTED' ? (
+          <Alert severity="error">
+            Pengajuan ditolak. Anda dapat membuat pengajuan baru untuk periode yang sama.
+          </Alert>
+        ) : null}
+        {application.status === 'CANCELLED' ? (
+          <Alert severity="info">
+            Pengajuan dibatalkan. Anda dapat membuat pengajuan baru untuk periode yang sama.
+          </Alert>
+        ) : null}
         {!canWriteRole ? (
           <Alert severity="info" variant="outlined">
             Hanya QS Engineer atau Project Manager yang dapat mengubah draft dan melihat estimasi.
           </Alert>
+        ) : null}
+        {canWriteRole ? (
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            {application.status === 'DRAFT' ? (
+              <Button
+                variant="contained"
+                disabled={submitMutation.isPending || revision.isStale || saveMutation.isPending}
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      `Submit ${application.number} ke approval internal (PM lalu Finance)?`,
+                    )
+                  ) {
+                    return;
+                  }
+                  setApiError(null);
+                  setFormErrors([]);
+                  submitMutation.mutate();
+                }}
+              >
+                {submitMutation.isPending ? 'Mengirim…' : 'Submit ke approval internal'}
+              </Button>
+            ) : null}
+            {application.status === 'CHANGES_REQUESTED' ? (
+              <Button
+                variant="contained"
+                onClick={() => {
+                  setRevisionError(null);
+                  setRevisionDialog({ reason: '' });
+                }}
+                disabled={revisionMutation.isPending}
+              >
+                Buat revisi baru
+              </Button>
+            ) : null}
+            {isCancellable ? (
+              <Button
+                variant="outlined"
+                color="error"
+                disabled={cancelMutation.isPending || submitMutation.isPending}
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      `Batalkan pengajuan ${application.number}? Tindakan ini tidak dapat dibatalkan.`,
+                    )
+                  ) {
+                    return;
+                  }
+                  setApiError(null);
+                  cancelMutation.mutate();
+                }}
+              >
+                {cancelMutation.isPending ? 'Membatalkan…' : 'Batalkan pengajuan'}
+              </Button>
+            ) : null}
+          </Stack>
         ) : null}
         {successMessage ? <Alert severity="success">{successMessage}</Alert> : null}
         {formErrors.length > 0 ? (
@@ -815,6 +994,67 @@ export default function PaymentApplicationPage() {
           ) : null}
         </Paper>
       </Stack>
+
+      <Dialog
+        open={revisionDialog !== null}
+        onClose={() => {
+          if (!revisionMutation.isPending) {
+            setRevisionDialog(null);
+            setRevisionError(null);
+          }
+        }}
+        maxWidth="sm"
+        fullWidth
+      >
+        {revisionDialog ? (
+          <>
+            <DialogTitle>Buat revisi pengajuan {application.number}</DialogTitle>
+            <DialogContent dividers>
+              <Stack spacing={2} sx={{ pt: 1 }}>
+                {revisionError ? <Alert severity="error">{revisionError}</Alert> : null}
+                <Typography variant="body2" color="text.secondary">
+                  Revisi baru menyalin baris klaim dan adjustment dari revisi{' '}
+                  {application.currentRevisionNo}, lalu menaikkan nomor revisi. Revisi lama tetap
+                  tersimpan.
+                </Typography>
+                <TextField
+                  label="Alasan revisi"
+                  value={revisionDialog.reason}
+                  onChange={(event) =>
+                    setRevisionDialog({ ...revisionDialog, reason: event.target.value })
+                  }
+                  required
+                  multiline
+                  minRows={2}
+                  helperText="Minimal 5 karakter; wajib diisi."
+                  fullWidth
+                />
+              </Stack>
+            </DialogContent>
+            <DialogActions>
+              <Button
+                onClick={() => {
+                  setRevisionDialog(null);
+                  setRevisionError(null);
+                }}
+                disabled={revisionMutation.isPending}
+              >
+                Batal
+              </Button>
+              <Button
+                variant="contained"
+                disabled={revisionMutation.isPending || revisionDialog.reason.trim().length < 5}
+                onClick={() => {
+                  setRevisionError(null);
+                  revisionMutation.mutate(revisionDialog.reason.trim());
+                }}
+              >
+                {revisionMutation.isPending ? 'Membuat revisi…' : 'Buat revisi'}
+              </Button>
+            </DialogActions>
+          </>
+        ) : null}
+      </Dialog>
     </Box>
   );
 }

@@ -101,3 +101,9 @@ export class ListPaymentApplicationsQueryDto {
   @IsIn([...APPLICATION_STATUSES])
   status?: string;
 }
+
+export class CreateApplicationRevisionDto {
+  @IsString()
+  @Length(5, 500)
+  reason!: string;
+}

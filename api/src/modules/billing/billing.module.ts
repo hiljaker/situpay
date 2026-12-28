@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ApprovalsModule } from '../approvals/approvals.module';
 import { ContractsModule } from '../contracts/contracts.module';
 import { IdentityModule } from '../identity/auth.module';
 import { TaxModule } from '../tax/tax.module';
@@ -12,7 +13,7 @@ import { PeriodsController } from './periods.controller';
 import { PeriodsService } from './periods.service';
 
 @Module({
-  imports: [IdentityModule, TaxModule, ContractsModule],
+  imports: [IdentityModule, TaxModule, ContractsModule, ApprovalsModule],
   controllers: [
     PeriodsController,
     MeasurementsController,

@@ -1288,6 +1288,98 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/payment-applications/{applicationId}/submit:
+    post:
+      tags: [Billing]
+      operationId: submitPaymentApplication
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Pengajuan disubmit ke approval internal PM → Finance (siklus approval baru)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: APPLICATION_STALE, EMPTY_CLAIM, CLAIM_ABOVE_EARNED, CLAIM_BELOW_CERTIFIED, APPLICATION_STATE_CONFLICT, PERIOD_CLOSED, atau MEASUREMENT_NOT_CONFIRMED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/payment-applications/{applicationId}/revisions:
+    post:
+      tags: [Billing]
+      operationId: createPaymentApplicationRevision
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 5
+                  maxLength: 500
+      responses:
+        '201':
+          description: Revisi baru DRAFT dibuat dari CHANGES_REQUESTED; revisi lama tersimpan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentApplicationView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: APPLICATION_STATE_CONFLICT atau PERIOD_CLOSED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/payment-applications/{applicationId}/cancel:
+    post:
+      tags: [Billing]
+      operationId: cancelPaymentApplication
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Pengajuan dibatalkan sebelum keputusan owner; approval internal terbuka dibatalkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentApplicationView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: APPLICATION_STATE_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/contracts/{contractId}/position:
     get:
       tags: [Billing]

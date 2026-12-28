@@ -62,7 +62,6 @@ export class ApprovalsService {
     },
     client?: Prisma.TransactionClient,
   ): Promise<ApprovalRequestView> {
-    this.registry.get(input.entityType);
     const executor = client ?? this.prisma;
     const open = await executor.approvalRequest.findFirst({
       where: {

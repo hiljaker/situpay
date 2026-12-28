@@ -1,10 +1,23 @@
-import { Body, Controller, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { Idempotent } from '../../platform/http/idempotency.interceptor';
+import type { ApprovalRequestView } from '../approvals/approvals.service';
 import { CurrentAuth } from '../identity/current-auth.decorator';
 import type { AuthContext } from '../identity/auth.types';
 import { Roles } from '../identity/roles.decorator';
 import { RolesGuard } from '../identity/roles.guard';
 import { SessionAuthGuard } from '../identity/session-auth.guard';
 import {
+  CreateApplicationRevisionDto,
   ListPaymentApplicationsQueryDto,
   UpdateApplicationDraftDto,
 } from './dto/payment-applications.dto';
@@ -66,6 +79,41 @@ export class PaymentApplicationsController {
     @Body() dto: UpdateApplicationDraftDto,
   ): Promise<PaymentApplicationView> {
     return this.applications.updateDraft(auth, applicationId, dto);
+  }
+
+  @Post('payment-applications/:applicationId/submit')
+  @Idempotent()
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles(...APPLICATION_WRITE_ROLES)
+  submit(
+    @CurrentAuth() auth: AuthContext,
+    @Param('applicationId') applicationId: string,
+  ): Promise<ApprovalRequestView> {
+    return this.applications.submit(auth, applicationId);
+  }
+
+  @Post('payment-applications/:applicationId/revisions')
+  @Idempotent()
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles(...APPLICATION_WRITE_ROLES)
+  createRevision(
+    @CurrentAuth() auth: AuthContext,
+    @Param('applicationId') applicationId: string,
+    @Body() dto: CreateApplicationRevisionDto,
+  ): Promise<PaymentApplicationView> {
+    return this.applications.createRevision(auth, applicationId, dto);
+  }
+
+  @Post('payment-applications/:applicationId/cancel')
+  @Idempotent()
+  @HttpCode(200)
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles(...APPLICATION_WRITE_ROLES)
+  cancel(
+    @CurrentAuth() auth: AuthContext,
+    @Param('applicationId') applicationId: string,
+  ): Promise<PaymentApplicationView> {
+    return this.applications.cancel(auth, applicationId);
   }
 
   @Get('payment-applications/:applicationId/preview')
