@@ -1,16 +1,31 @@
-import { Body, Controller, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { Idempotent } from '../../platform/http/idempotency.interceptor';
+import type { ApprovalRequestView } from '../approvals/approvals.service';
 import { CurrentAuth } from '../identity/current-auth.decorator';
 import type { AuthContext } from '../identity/auth.types';
 import { Roles } from '../identity/roles.decorator';
 import { RolesGuard } from '../identity/roles.guard';
 import { SessionAuthGuard } from '../identity/session-auth.guard';
 import {
+  CreateApplicationRevisionDto,
   ListPaymentApplicationsQueryDto,
+  PaymentApplicationOwnerDecisionDto,
   UpdateApplicationDraftDto,
 } from './dto/payment-applications.dto';
 import { PaymentApplicationsService } from './payment-applications.service';
 import type {
   ApplicationPreviewView,
+  ApplicationRevisionView,
   PaymentApplicationView,
 } from './payment-applications.service';
 
@@ -20,6 +35,8 @@ const APPLICATION_READ_ROLES = [
   'QS_ENGINEER',
   'PROJECT_MANAGER',
   'FINANCE_AR',
+  'OWNER_REVIEWER',
+  'OWNER_VIEWER',
 ] as const;
 
 @Controller()
@@ -57,6 +74,16 @@ export class PaymentApplicationsController {
     return this.applications.get(auth, applicationId);
   }
 
+  @Get('payment-applications/:applicationId/revisions')
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles(...APPLICATION_READ_ROLES)
+  listRevisions(
+    @CurrentAuth() auth: AuthContext,
+    @Param('applicationId') applicationId: string,
+  ): Promise<ApplicationRevisionView[]> {
+    return this.applications.listRevisions(auth, applicationId);
+  }
+
   @Put('payment-applications/:applicationId/draft')
   @UseGuards(SessionAuthGuard, RolesGuard)
   @Roles(...APPLICATION_WRITE_ROLES)
@@ -66,6 +93,54 @@ export class PaymentApplicationsController {
     @Body() dto: UpdateApplicationDraftDto,
   ): Promise<PaymentApplicationView> {
     return this.applications.updateDraft(auth, applicationId, dto);
+  }
+
+  @Post('payment-applications/:applicationId/submit')
+  @Idempotent()
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles(...APPLICATION_WRITE_ROLES)
+  submit(
+    @CurrentAuth() auth: AuthContext,
+    @Param('applicationId') applicationId: string,
+  ): Promise<ApprovalRequestView> {
+    return this.applications.submit(auth, applicationId);
+  }
+
+  @Post('payment-applications/:applicationId/revisions')
+  @Idempotent()
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles(...APPLICATION_WRITE_ROLES)
+  createRevision(
+    @CurrentAuth() auth: AuthContext,
+    @Param('applicationId') applicationId: string,
+    @Body() dto: CreateApplicationRevisionDto,
+  ): Promise<PaymentApplicationView> {
+    return this.applications.createRevision(auth, applicationId, dto);
+  }
+
+  @Post('payment-applications/:applicationId/owner-decision')
+  @Idempotent()
+  @HttpCode(200)
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles('OWNER_REVIEWER')
+  ownerDecision(
+    @CurrentAuth() auth: AuthContext,
+    @Param('applicationId') applicationId: string,
+    @Body() dto: PaymentApplicationOwnerDecisionDto,
+  ): Promise<PaymentApplicationView> {
+    return this.applications.ownerDecision(auth, applicationId, dto);
+  }
+
+  @Post('payment-applications/:applicationId/cancel')
+  @Idempotent()
+  @HttpCode(200)
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles(...APPLICATION_WRITE_ROLES)
+  cancel(
+    @CurrentAuth() auth: AuthContext,
+    @Param('applicationId') applicationId: string,
+  ): Promise<PaymentApplicationView> {
+    return this.applications.cancel(auth, applicationId);
   }
 
   @Get('payment-applications/:applicationId/preview')

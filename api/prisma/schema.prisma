@@ -582,6 +582,12 @@ model PaymentApplication {
   updatedAt         DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
   submittedAt       DateTime?                @map("submitted_at") @db.Timestamptz(6)
   certifiedAt       DateTime?                @map("certified_at") @db.Timestamptz(6)
+  certifiedByUserId String?                  @map("certified_by_user_id") @db.Uuid
+  ownerDecision     String?                  @map("owner_decision") @db.VarChar(32)
+  ownerDecisionComment String?               @map("owner_decision_comment") @db.Text
+  ownerDecidedAt    DateTime?                @map("owner_decided_at") @db.Timestamptz(6)
+  ownerDecidedByUserId String?               @map("owner_decided_by_user_id") @db.Uuid
+  certifiedLines    Json?                    @map("certified_lines")
   contract          Contract                 @relation(fields: [contractId], references: [id], onDelete: Cascade)
   period            BillingPeriod            @relation(fields: [periodId], references: [id], onDelete: Restrict)
   revisions         PaymentApplicationRevision[]

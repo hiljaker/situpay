@@ -13,6 +13,7 @@ import {
   Length,
   Matches,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -100,4 +101,47 @@ export class ListPaymentApplicationsQueryDto {
   @IsOptional()
   @IsIn([...APPLICATION_STATUSES])
   status?: string;
+}
+
+export class CreateApplicationRevisionDto {
+  @IsString()
+  @Length(5, 500)
+  reason!: string;
+}
+
+export class CertifiedLineDecisionDto {
+  @IsUUID()
+  sovItemId!: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(QUANTITY_PATTERN, {
+    message: 'certifiedCumQty harus angka desimal maksimal 4 angka di belakang koma',
+  })
+  certifiedCumQty?: string;
+
+  @IsOptional()
+  @IsInt()
+  certifiedCumBp?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class PaymentApplicationOwnerDecisionDto {
+  @IsIn(['CERTIFY', 'REQUEST_CHANGES', 'REJECT'])
+  decision!: 'CERTIFY' | 'REQUEST_CHANGES' | 'REJECT';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  comment?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CertifiedLineDecisionDto)
+  certifiedLines?: CertifiedLineDecisionDto[];
 }

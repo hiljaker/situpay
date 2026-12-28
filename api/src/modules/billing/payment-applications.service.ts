@@ -14,12 +14,16 @@ import {
 import { normalizePolicy } from '../../domain/policy';
 import { ApiError, type ErrorDetail } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
+import { ApprovalsService } from '../approvals/approvals.service';
+import type { ApprovalRequestView } from '../approvals/approvals.service';
 import { AuditService } from '../audit/audit.service';
 import { NumberSequenceService } from '../contracts/number-sequence.service';
 import type { AuthContext } from '../identity/auth.types';
 import { TaxRuleSetsService } from '../tax/tax-rule-sets.service';
 import type {
+  CreateApplicationRevisionDto,
   ListPaymentApplicationsQueryDto,
+  PaymentApplicationOwnerDecisionDto,
   UpdateApplicationDraftDto,
 } from './dto/payment-applications.dto';
 
@@ -69,6 +73,14 @@ export interface ApplicationRevisionView {
   adjustments: ApplicationAdjustmentView[];
 }
 
+export interface CertifiedLineView {
+  sovItemId: string;
+  certifiedCumQty: string | null;
+  certifiedCumBp: number | null;
+  certifiedCumValue: number;
+  note: string | null;
+}
+
 export interface PaymentApplicationView {
   id: string;
   contractId: string;
@@ -101,6 +113,17 @@ export interface PaymentApplicationView {
     prevCertifiedCumValue: number;
     claimedCurrentValue: number;
   };
+  latestDecision: {
+    status: string;
+    comment: string | null;
+    decidedAt: Date | null;
+  } | null;
+  ownerDecision: string | null;
+  ownerDecisionComment: string | null;
+  ownerDecidedAt: Date | null;
+  ownerDecidedByUserId: string | null;
+  certifiedByUserId: string | null;
+  certifiedLines: CertifiedLineView[] | null;
 }
 
 export interface ApplicationPreviewView {
@@ -189,6 +212,30 @@ function toMoney(value: bigint): number {
   return Number(value);
 }
 
+function parseCertifiedLines(raw: Prisma.JsonValue | null): CertifiedLineView[] | null {
+  if (!Array.isArray(raw)) {
+    return null;
+  }
+  const result: CertifiedLineView[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      return null;
+    }
+    const record = entry as Record<string, unknown>;
+    if (typeof record.sovItemId !== 'string' || typeof record.certifiedCumValue !== 'number') {
+      continue;
+    }
+    result.push({
+      sovItemId: record.sovItemId,
+      certifiedCumQty: typeof record.certifiedCumQty === 'string' ? record.certifiedCumQty : null,
+      certifiedCumBp: typeof record.certifiedCumBp === 'number' ? record.certifiedCumBp : null,
+      certifiedCumValue: record.certifiedCumValue,
+      note: typeof record.note === 'string' ? record.note : null,
+    });
+  }
+  return result;
+}
+
 function todayGmt7(): string {
   return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
@@ -200,6 +247,7 @@ export class PaymentApplicationsService {
     private readonly audit: AuditService,
     private readonly sequences: NumberSequenceService,
     private readonly taxRuleSets: TaxRuleSetsService,
+    private readonly approvals: ApprovalsService,
   ) {}
 
   async createDraft(auth: AuthContext, periodId: string): Promise<PaymentApplicationView> {
@@ -363,12 +411,55 @@ export class PaymentApplicationsService {
     contractId: string,
     query: ListPaymentApplicationsQueryDto,
   ): Promise<PaymentApplicationView[]> {
+    const isOwner = auth.organizationType === 'OWNER';
     const contract = await this.prisma.contract.findFirst({
-      where: { id: contractId, contractorOrgId: auth.organizationId },
+      where: isOwner
+        ? {
+            id: contractId,
+            status: { in: ['ACTIVE', 'CLOSED'] },
+            project: {
+              ownerOrgId: auth.organizationId,
+              ownerAccess: { some: { userId: auth.userId } },
+            },
+          }
+        : { id: contractId, contractorOrgId: auth.organizationId },
       select: { id: true },
     });
     if (!contract) {
       throw ApiError.notFound('Kontrak tidak ditemukan');
+    }
+    if (isOwner) {
+      const visibleStatuses: PaymentApplicationStatus[] = [
+        'OWNER_REVIEW',
+        'CHANGES_REQUESTED',
+        'CERTIFIED',
+        'REJECTED',
+        'CANCELLED',
+      ];
+      if (
+        query.status !== undefined &&
+        !visibleStatuses.includes(query.status as PaymentApplicationStatus)
+      ) {
+        return [];
+      }
+      const applications = await this.prisma.paymentApplication.findMany({
+        where: {
+          contractId: contract.id,
+          ...(query.periodId !== undefined ? { periodId: query.periodId } : {}),
+          status: query.status
+            ? (query.status as PaymentApplicationStatus)
+            : { in: visibleStatuses },
+        },
+        orderBy: { createdAt: 'asc' },
+        include: APPLICATION_INCLUDE,
+      });
+      const approvedIds = new Set(await this.internalApprovedApplicationIds(applications));
+      return applications
+        .filter(
+          (application) =>
+            application.status !== 'CHANGES_REQUESTED' || approvedIds.has(application.id),
+        )
+        .map((application) => this.toView(application));
     }
     const applications = await this.prisma.paymentApplication.findMany({
       where: {
@@ -383,8 +474,29 @@ export class PaymentApplicationsService {
   }
 
   async get(auth: AuthContext, applicationId: string): Promise<PaymentApplicationView> {
+    if (auth.organizationType === 'OWNER') {
+      const application = await this.findOwnerVisible(auth, applicationId);
+      return this.viewById(application.id);
+    }
     const application = await this.findForContractor(auth, applicationId);
-    return this.toView(application);
+    return this.viewById(application.id);
+  }
+
+  async listRevisions(
+    auth: AuthContext,
+    applicationId: string,
+  ): Promise<ApplicationRevisionView[]> {
+    let application: ApplicationWithDetails;
+    if (auth.organizationType === 'OWNER') {
+      const visible = await this.findOwnerVisible(auth, applicationId);
+      application = await this.prisma.paymentApplication.findUniqueOrThrow({
+        where: { id: visible.id },
+        include: APPLICATION_INCLUDE,
+      });
+    } else {
+      application = await this.findForContractor(auth, applicationId);
+    }
+    return application.revisions.map((revision) => this.toRevisionView(revision));
   }
 
   async updateDraft(
@@ -873,6 +985,818 @@ export class PaymentApplicationsService {
     };
   }
 
+  async submit(auth: AuthContext, applicationId: string): Promise<ApprovalRequestView> {
+    const existing = await this.findForContractor(auth, applicationId);
+    if (existing.status !== 'DRAFT') {
+      throw ApiError.conflict(
+        'APPLICATION_STATE_CONFLICT',
+        `Pengajuan berstatus ${existing.status} tidak dapat disubmit`,
+      );
+    }
+    const requestId = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM billing_periods WHERE id = ${existing.periodId}::uuid FOR UPDATE
+      `;
+      await tx.$queryRaw`
+        SELECT id FROM payment_applications WHERE id = ${existing.id}::uuid FOR UPDATE
+      `;
+      const period = await tx.billingPeriod.findUniqueOrThrow({ where: { id: existing.periodId } });
+      if (period.status !== 'OPEN') {
+        throw ApiError.conflict('PERIOD_CLOSED', 'Periode sudah ditutup');
+      }
+      const application = await tx.paymentApplication.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: { contract: true },
+      });
+      if (application.status !== 'DRAFT') {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          `Pengajuan berstatus ${application.status} tidak dapat disubmit`,
+        );
+      }
+      const revisionId = application.currentRevisionId;
+      if (!revisionId) {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          'Revisi aktif pengajuan tidak ditemukan',
+        );
+      }
+      const revision = await tx.paymentApplicationRevision.findUniqueOrThrow({
+        where: { id: revisionId },
+        include: {
+          lines: { include: { sovItem: true } },
+          measurement: { include: { lines: true } },
+          adjustments: { select: { id: true } },
+        },
+      });
+      const staleFlags = await this.computeStaleFlags(tx, {
+        periodId: application.periodId,
+        contractVersionId: revision.contractVersionId,
+        measurementId: revision.measurementId,
+        contractCurrentVersionId: application.contract.currentVersionId,
+      });
+      if (staleFlags.length > 0) {
+        throw ApiError.conflict(
+          'APPLICATION_STALE',
+          'Pengajuan memakai data yang sudah stale; refresh revisi sebelum submit',
+          [{ field: 'staleFlags', reason: 'stale_application', flags: staleFlags }],
+        );
+      }
+      if (revision.measurement.status !== 'CONFIRMED') {
+        throw ApiError.conflict(
+          'MEASUREMENT_NOT_CONFIRMED',
+          'Pengajuan membutuhkan pengukuran berstatus CONFIRMED',
+        );
+      }
+      this.validateClaimBoundsForSubmit(revision);
+
+      const approval = await this.approvals.requestApproval(
+        {
+          organizationId: auth.organizationId,
+          entityType: 'PAYMENT_APPLICATION',
+          entityId: application.id,
+        },
+        tx,
+      );
+      const now = new Date();
+      await tx.paymentApplication.update({
+        where: { id: application.id },
+        data: { status: 'INTERNAL_REVIEW', submittedAt: now, updatedAt: now },
+      });
+      const claimedTotal = revision.lines.reduce((sum, line) => sum + line.claimedCumValue, 0n);
+      await this.audit.record({
+        auth,
+        entityType: 'PaymentApplication',
+        entityId: application.id,
+        action: 'payment_application.submitted',
+        summary: `Pengajuan ${application.number} revisi ${revision.revisionNo} disubmit ke approval internal`,
+        metadata: {
+          contractId: application.contractId,
+          periodId: application.periodId,
+          revisionNo: revision.revisionNo,
+          approvalRequestId: approval.id,
+          approvalRevisionNo: approval.revisionNo,
+          claimedCumValue: claimedTotal.toString(),
+          lineCount: revision.lines.length,
+          adjustmentCount: revision.adjustments.length,
+        },
+        client: tx,
+      });
+      return approval.id;
+    });
+    return this.approvals.get(auth, requestId);
+  }
+
+  async createRevision(
+    auth: AuthContext,
+    applicationId: string,
+    dto: CreateApplicationRevisionDto,
+  ): Promise<PaymentApplicationView> {
+    const existing = await this.findForContractor(auth, applicationId);
+    if (existing.status !== 'CHANGES_REQUESTED') {
+      throw ApiError.conflict(
+        'APPLICATION_STATE_CONFLICT',
+        `Revisi hanya dapat dibuat dari status CHANGES_REQUESTED (saat ini ${existing.status})`,
+      );
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM billing_periods WHERE id = ${existing.periodId}::uuid FOR UPDATE
+      `;
+      const period = await tx.billingPeriod.findUniqueOrThrow({ where: { id: existing.periodId } });
+      if (period.status !== 'OPEN') {
+        throw ApiError.conflict('PERIOD_CLOSED', 'Periode sudah ditutup');
+      }
+      await tx.$queryRaw`
+        SELECT id FROM payment_applications WHERE id = ${existing.id}::uuid FOR UPDATE
+      `;
+      const application = await tx.paymentApplication.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: { contract: true },
+      });
+      if (application.status !== 'CHANGES_REQUESTED') {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          `Revisi hanya dapat dibuat dari status CHANGES_REQUESTED (saat ini ${application.status})`,
+        );
+      }
+      const currentRevisionId = application.currentRevisionId;
+      if (!currentRevisionId) {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          'Revisi aktif pengajuan tidak ditemukan',
+        );
+      }
+      const previous = await tx.paymentApplicationRevision.findUniqueOrThrow({
+        where: { id: currentRevisionId },
+        include: { lines: true, adjustments: true },
+      });
+      const latest = await tx.paymentApplicationRevision.findFirst({
+        where: { applicationId: application.id },
+        orderBy: { revisionNo: 'desc' },
+        select: { revisionNo: true },
+      });
+      const nextRevisionNo = (latest?.revisionNo ?? previous.revisionNo) + 1;
+      const staleFlags = await this.computeStaleFlags(tx, {
+        periodId: application.periodId,
+        contractVersionId: previous.contractVersionId,
+        measurementId: previous.measurementId,
+        contractCurrentVersionId: application.contract.currentVersionId,
+      });
+      const changeReason = dto.reason.trim();
+      const created = await tx.paymentApplicationRevision.create({
+        data: {
+          applicationId: application.id,
+          revisionNo: nextRevisionNo,
+          contractVersionId: previous.contractVersionId,
+          measurementId: previous.measurementId,
+          changeReason,
+          staleFlags,
+          createdByUserId: auth.userId,
+          lines: {
+            create: previous.lines.map((line) => ({
+              sovItemId: line.sovItemId,
+              claimedCumQty: line.claimedCumQty,
+              claimedCumBp: line.claimedCumBp,
+              claimedCumValue: line.claimedCumValue,
+              prevCertifiedCumQty: line.prevCertifiedCumQty,
+              prevCertifiedCumBp: line.prevCertifiedCumBp,
+              prevCertifiedCumValue: line.prevCertifiedCumValue,
+              sortOrder: line.sortOrder,
+            })),
+          },
+          adjustments: {
+            create: previous.adjustments.map((adjustment) => ({
+              category: adjustment.category,
+              description: adjustment.description,
+              amount: adjustment.amount,
+              affectsInvoiceDpp: adjustment.affectsInvoiceDpp,
+              referenceCertificateId: adjustment.referenceCertificateId,
+              metadata:
+                adjustment.metadata === null
+                  ? undefined
+                  : (adjustment.metadata as Prisma.InputJsonValue),
+              sortOrder: adjustment.sortOrder,
+            })),
+          },
+        },
+      });
+      const now = new Date();
+      await tx.paymentApplication.update({
+        where: { id: application.id },
+        data: {
+          status: 'DRAFT',
+          currentRevisionId: created.id,
+          currentRevisionNo: nextRevisionNo,
+          submittedAt: null,
+          updatedAt: now,
+        },
+      });
+      await this.audit.record({
+        auth,
+        entityType: 'PaymentApplication',
+        entityId: application.id,
+        action: 'payment_application.revised',
+        summary: `Revisi ${nextRevisionNo} pengajuan ${application.number} dibuat`,
+        metadata: {
+          contractId: application.contractId,
+          periodId: application.periodId,
+          previousRevisionId: previous.id,
+          previousRevisionNo: previous.revisionNo,
+          revisionNo: nextRevisionNo,
+          changeReason,
+          staleFlags,
+        },
+        client: tx,
+      });
+    });
+    return this.viewById(existing.id);
+  }
+
+  async cancel(auth: AuthContext, applicationId: string): Promise<PaymentApplicationView> {
+    const cancellableStatuses: PaymentApplicationStatus[] = [
+      'DRAFT',
+      'INTERNAL_REVIEW',
+      'CHANGES_REQUESTED',
+      'OWNER_REVIEW',
+    ];
+    const existing = await this.findForContractor(auth, applicationId);
+    if (!cancellableStatuses.includes(existing.status)) {
+      throw ApiError.conflict(
+        'APPLICATION_STATE_CONFLICT',
+        `Pengajuan berstatus ${existing.status} tidak dapat dibatalkan`,
+      );
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM payment_applications WHERE id = ${existing.id}::uuid FOR UPDATE
+      `;
+      const application = await tx.paymentApplication.findUniqueOrThrow({
+        where: { id: existing.id },
+      });
+      if (!cancellableStatuses.includes(application.status)) {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          `Pengajuan berstatus ${application.status} tidak dapat dibatalkan`,
+        );
+      }
+      const now = new Date();
+      const openRequests = await tx.approvalRequest.findMany({
+        where: {
+          organizationId: auth.organizationId,
+          entityType: 'PAYMENT_APPLICATION',
+          entityId: application.id,
+          status: 'IN_PROGRESS',
+        },
+        select: { id: true },
+      });
+      if (openRequests.length > 0) {
+        const requestIds = openRequests.map((request) => request.id);
+        await tx.approvalStep.updateMany({
+          where: { requestId: { in: requestIds }, status: 'PENDING' },
+          data: { status: 'SKIPPED' },
+        });
+        await tx.approvalRequest.updateMany({
+          where: { id: { in: requestIds } },
+          data: { status: 'CANCELLED', closedAt: now },
+        });
+      }
+      await tx.paymentApplication.update({
+        where: { id: application.id },
+        data: { status: 'CANCELLED', updatedAt: now },
+      });
+      await this.audit.record({
+        auth,
+        entityType: 'PaymentApplication',
+        entityId: application.id,
+        action: 'payment_application.cancelled',
+        summary: `Pengajuan ${application.number} dibatalkan`,
+        metadata: {
+          contractId: application.contractId,
+          periodId: application.periodId,
+          cancelledApprovalRequestIds: openRequests.map((request) => request.id),
+        },
+        client: tx,
+      });
+    });
+    return this.viewById(existing.id);
+  }
+
+  private validateClaimBoundsForSubmit(revision: {
+    lines: {
+      sovItem: {
+        id: string;
+        code: string;
+        measurementMode: 'QUANTITY' | 'WEIGHT';
+      };
+      claimedCumQty: Prisma.Decimal | null;
+      claimedCumBp: number | null;
+      prevCertifiedCumQty: Prisma.Decimal | null;
+      prevCertifiedCumBp: number | null;
+    }[];
+    measurement: {
+      lines: { sovItemId: string; cumQty: Prisma.Decimal | null; cumPercentBp: number | null }[];
+    };
+    adjustments: { id: string }[];
+  }): void {
+    const earnedByItem = new Map(
+      revision.measurement.lines.map((line) => [line.sovItemId, line] as const),
+    );
+    const aboveDetails: ErrorDetail[] = [];
+    const belowDetails: ErrorDetail[] = [];
+    let hasNewClaim = revision.adjustments.length > 0;
+    for (let index = 0; index < revision.lines.length; index += 1) {
+      const line = revision.lines[index];
+      if (!line) {
+        continue;
+      }
+      const item = line.sovItem;
+      const earnedLine = earnedByItem.get(item.id);
+      if (item.measurementMode === 'QUANTITY') {
+        const claimedQty = line.claimedCumQty
+          ? parseScaledDecimal(line.claimedCumQty.toString(), 4)
+          : 0n;
+        const earnedQty = earnedLine?.cumQty
+          ? parseScaledDecimal(earnedLine.cumQty.toString(), 4)
+          : 0n;
+        const prevQty = line.prevCertifiedCumQty
+          ? parseScaledDecimal(line.prevCertifiedCumQty.toString(), 4)
+          : 0n;
+        if (claimedQty > earnedQty) {
+          aboveDetails.push({
+            field: `lines.${index}.claimedCumQty`,
+            reason: 'above_earned',
+            code: item.code,
+            earnedProgress: earnedLine?.cumQty?.toString() ?? '0',
+            value: line.claimedCumQty?.toString() ?? '0',
+          });
+        }
+        if (claimedQty < prevQty) {
+          belowDetails.push({
+            field: `lines.${index}.claimedCumQty`,
+            reason: 'below_certified',
+            code: item.code,
+            certifiedProgress: line.prevCertifiedCumQty?.toString() ?? '0',
+            value: line.claimedCumQty?.toString() ?? '0',
+          });
+        }
+        if (claimedQty > prevQty) {
+          hasNewClaim = true;
+        }
+      } else {
+        const claimedBp = line.claimedCumBp ?? 0;
+        const earnedBp = earnedLine?.cumPercentBp ?? 0;
+        const prevBp = line.prevCertifiedCumBp ?? 0;
+        if (claimedBp > earnedBp) {
+          aboveDetails.push({
+            field: `lines.${index}.claimedCumBp`,
+            reason: 'above_earned',
+            code: item.code,
+            earnedProgress: earnedBp,
+            value: claimedBp,
+          });
+        }
+        if (claimedBp < prevBp) {
+          belowDetails.push({
+            field: `lines.${index}.claimedCumBp`,
+            reason: 'below_certified',
+            code: item.code,
+            certifiedProgress: prevBp,
+            value: claimedBp,
+          });
+        }
+        if (claimedBp > prevBp) {
+          hasNewClaim = true;
+        }
+      }
+    }
+    if (aboveDetails.length > 0) {
+      throw ApiError.conflict(
+        'CLAIM_ABOVE_EARNED',
+        'Klaim kumulatif melebihi earned pengukuran',
+        aboveDetails,
+      );
+    }
+    if (belowDetails.length > 0) {
+      throw ApiError.conflict(
+        'CLAIM_BELOW_CERTIFIED',
+        'Klaim kumulatif tidak boleh di bawah progres tersertifikasi',
+        belowDetails,
+      );
+    }
+    if (!hasNewClaim) {
+      throw ApiError.conflict(
+        'EMPTY_CLAIM',
+        'Pengajuan membutuhkan minimal satu klaim baru di atas prev certified atau minimal satu adjustment',
+      );
+    }
+  }
+
+  async ownerDecision(
+    auth: AuthContext,
+    applicationId: string,
+    dto: PaymentApplicationOwnerDecisionDto,
+  ): Promise<PaymentApplicationView> {
+    const comment = dto.comment?.trim() ?? '';
+    if (dto.decision !== 'CERTIFY' && comment.length === 0) {
+      throw ApiError.validation('Komentar wajib diisi untuk REQUEST_CHANGES atau REJECT', [
+        { field: 'comment', reason: 'required_for_decision' },
+      ]);
+    }
+    const storedComment = comment.length > 0 ? comment : null;
+
+    await this.prisma.$transaction(async (tx) => {
+      const candidate = await tx.paymentApplication.findFirst({
+        where: {
+          id: applicationId,
+          contract: {
+            status: { in: ['ACTIVE', 'CLOSED'] },
+            project: {
+              ownerOrgId: auth.organizationId,
+              ownerAccess: { some: { userId: auth.userId } },
+            },
+          },
+        },
+        select: { id: true, status: true },
+      });
+      if (!candidate) {
+        throw ApiError.notFound('Pengajuan pembayaran tidak ditemukan');
+      }
+      if (candidate.status !== 'OWNER_REVIEW') {
+        if (candidate.status === 'CHANGES_REQUESTED') {
+          const approved = await tx.approvalRequest.findFirst({
+            where: {
+              entityType: 'PAYMENT_APPLICATION',
+              entityId: candidate.id,
+              status: 'APPROVED',
+            },
+            select: { id: true },
+          });
+          if (!approved) {
+            throw ApiError.notFound('Pengajuan pembayaran tidak ditemukan');
+          }
+        } else if (candidate.status === 'DRAFT' || candidate.status === 'INTERNAL_REVIEW') {
+          throw ApiError.notFound('Pengajuan pembayaran tidak ditemukan');
+        }
+        throw ApiError.conflict(
+          'APPLICATION_NOT_IN_OWNER_REVIEW',
+          `Pengajuan berstatus ${candidate.status} tidak menunggu keputusan owner`,
+        );
+      }
+      await tx.$queryRaw`
+        SELECT id FROM payment_applications WHERE id = ${candidate.id}::uuid FOR UPDATE
+      `;
+      const application = await tx.paymentApplication.findUniqueOrThrow({
+        where: { id: candidate.id },
+        include: { contract: true },
+      });
+      if (application.status !== 'OWNER_REVIEW') {
+        throw ApiError.conflict(
+          'APPLICATION_NOT_IN_OWNER_REVIEW',
+          `Pengajuan berstatus ${application.status} tidak menunggu keputusan owner`,
+        );
+      }
+      const revisionId = application.currentRevisionId;
+      if (!revisionId) {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          'Revisi aktif pengajuan tidak ditemukan',
+        );
+      }
+      const revision = await tx.paymentApplicationRevision.findUniqueOrThrow({
+        where: { id: revisionId },
+        include: {
+          lines: { include: { sovItem: true } },
+          measurement: { include: { lines: true } },
+        },
+      });
+      const now = new Date();
+
+      if (dto.decision === 'REQUEST_CHANGES') {
+        await tx.paymentApplication.update({
+          where: { id: application.id },
+          data: {
+            status: 'CHANGES_REQUESTED',
+            ownerDecision: 'REQUEST_CHANGES',
+            ownerDecisionComment: storedComment,
+            ownerDecidedAt: now,
+            ownerDecidedByUserId: auth.userId,
+            updatedAt: now,
+          },
+        });
+        await this.audit.record({
+          auth,
+          organizationId: application.contract.contractorOrgId,
+          entityType: 'PaymentApplication',
+          entityId: application.id,
+          action: 'payment_application.owner_changes_requested',
+          summary: `Owner meminta perubahan pengajuan ${application.number}`,
+          metadata: {
+            contractId: application.contractId,
+            periodId: application.periodId,
+            revisionNo: revision.revisionNo,
+            comment: storedComment,
+          },
+          client: tx,
+        });
+        return;
+      }
+
+      if (dto.decision === 'REJECT') {
+        await tx.paymentApplication.update({
+          where: { id: application.id },
+          data: {
+            status: 'REJECTED',
+            ownerDecision: 'REJECT',
+            ownerDecisionComment: storedComment,
+            ownerDecidedAt: now,
+            ownerDecidedByUserId: auth.userId,
+            updatedAt: now,
+          },
+        });
+        await this.audit.record({
+          auth,
+          organizationId: application.contract.contractorOrgId,
+          entityType: 'PaymentApplication',
+          entityId: application.id,
+          action: 'payment_application.owner_rejected',
+          summary: `Owner menolak pengajuan ${application.number}`,
+          metadata: {
+            contractId: application.contractId,
+            periodId: application.periodId,
+            revisionNo: revision.revisionNo,
+            comment: storedComment,
+          },
+          client: tx,
+        });
+        return;
+      }
+
+      if (!dto.certifiedLines || dto.certifiedLines.length === 0) {
+        throw ApiError.validation('certifiedLines wajib diisi untuk keputusan CERTIFY', [
+          { field: 'certifiedLines', reason: 'required_for_certify' },
+        ]);
+      }
+      const linesByItem = new Map(revision.lines.map((line) => [line.sovItemId, line] as const));
+      const seen = new Set<string>();
+      const normalized: {
+        sovItemId: string;
+        certifiedCumQty: string | null;
+        certifiedCumBp: number | null;
+        certifiedCumValue: bigint;
+        note: string | null;
+      }[] = [];
+      const valueDetails: ErrorDetail[] = [];
+      const aboveDetails: ErrorDetail[] = [];
+      const belowDetails: ErrorDetail[] = [];
+      const noteDetails: ErrorDetail[] = [];
+
+      for (let index = 0; index < dto.certifiedLines.length; index += 1) {
+        const input = dto.certifiedLines[index];
+        if (!input) {
+          continue;
+        }
+        if (seen.has(input.sovItemId)) {
+          throw ApiError.validation('sovItemId duplikat dalam certifiedLines', [
+            { field: `certifiedLines.${index}.sovItemId`, reason: 'duplicate_sov_item' },
+          ]);
+        }
+        seen.add(input.sovItemId);
+        const line = linesByItem.get(input.sovItemId);
+        if (!line) {
+          throw ApiError.validation('Item tidak termasuk cakupan revisi pengajuan ini', [
+            { field: `certifiedLines.${index}.sovItemId`, reason: 'not_in_revision_scope' },
+          ]);
+        }
+        const item = line.sovItem;
+        const note = input.note?.trim() ? input.note.trim() : null;
+
+        if (item.measurementMode === 'QUANTITY') {
+          const certifiedCumQty = input.certifiedCumQty;
+          const modeDetails: ErrorDetail[] = [];
+          if (certifiedCumQty === undefined) {
+            modeDetails.push({
+              field: `certifiedLines.${index}.certifiedCumQty`,
+              reason: 'required_for_quantity_mode',
+            });
+          }
+          if (input.certifiedCumBp !== undefined) {
+            modeDetails.push({
+              field: `certifiedLines.${index}.certifiedCumBp`,
+              reason: 'forbidden_for_quantity_mode',
+            });
+          }
+          if (certifiedCumQty === undefined || modeDetails.length > 0) {
+            valueDetails.push(...modeDetails);
+            continue;
+          }
+          let certifiedScaled: bigint;
+          try {
+            certifiedScaled = parseScaledDecimal(certifiedCumQty, 4);
+          } catch {
+            valueDetails.push({
+              field: `certifiedLines.${index}.certifiedCumQty`,
+              reason: 'invalid_decimal',
+            });
+            continue;
+          }
+          const claimedScaled = line.claimedCumQty
+            ? parseScaledDecimal(line.claimedCumQty.toString(), 4)
+            : 0n;
+          const prevScaled = line.prevCertifiedCumQty
+            ? parseScaledDecimal(line.prevCertifiedCumQty.toString(), 4)
+            : 0n;
+          if (certifiedScaled > claimedScaled) {
+            aboveDetails.push({
+              field: `certifiedLines.${index}.certifiedCumQty`,
+              reason: 'above_claim',
+              code: item.code,
+              claimedProgress: line.claimedCumQty?.toString() ?? '0',
+              value: certifiedCumQty,
+            });
+            continue;
+          }
+          if (certifiedScaled < prevScaled) {
+            belowDetails.push({
+              field: `certifiedLines.${index}.certifiedCumQty`,
+              reason: 'below_previous',
+              code: item.code,
+              previousProgress: line.prevCertifiedCumQty?.toString() ?? '0',
+              value: certifiedCumQty,
+            });
+            continue;
+          }
+          if (certifiedScaled < claimedScaled && note === null) {
+            noteDetails.push({
+              field: `certifiedLines.${index}.note`,
+              reason: 'required_when_lower_than_claim',
+              code: item.code,
+            });
+          }
+          if (item.unitRate === null) {
+            throw new Error('Item QUANTITY tidak memiliki unitRate');
+          }
+          const value = quantityTimesRateToRupiah(certifiedCumQty, item.unitRate.toString());
+          normalized.push({
+            sovItemId: item.id,
+            certifiedCumQty,
+            certifiedCumBp: null,
+            certifiedCumValue: value,
+            note,
+          });
+        } else {
+          const certifiedCumBp = input.certifiedCumBp;
+          const modeDetails: ErrorDetail[] = [];
+          if (certifiedCumBp === undefined) {
+            modeDetails.push({
+              field: `certifiedLines.${index}.certifiedCumBp`,
+              reason: 'required_for_weight_mode',
+            });
+          }
+          if (input.certifiedCumQty !== undefined) {
+            modeDetails.push({
+              field: `certifiedLines.${index}.certifiedCumQty`,
+              reason: 'forbidden_for_weight_mode',
+            });
+          }
+          if (certifiedCumBp === undefined || modeDetails.length > 0) {
+            valueDetails.push(...modeDetails);
+            continue;
+          }
+          if (!Number.isInteger(certifiedCumBp) || certifiedCumBp < 0 || certifiedCumBp > 10_000) {
+            valueDetails.push({
+              field: `certifiedLines.${index}.certifiedCumBp`,
+              reason: 'out_of_range',
+              min: 0,
+              max: 10_000,
+              value: certifiedCumBp,
+            });
+            continue;
+          }
+          const claimedBp = line.claimedCumBp ?? 0;
+          const prevBp = line.prevCertifiedCumBp ?? 0;
+          if (certifiedCumBp > claimedBp) {
+            aboveDetails.push({
+              field: `certifiedLines.${index}.certifiedCumBp`,
+              reason: 'above_claim',
+              code: item.code,
+              claimedProgress: claimedBp,
+              value: certifiedCumBp,
+            });
+            continue;
+          }
+          if (certifiedCumBp < prevBp) {
+            belowDetails.push({
+              field: `certifiedLines.${index}.certifiedCumBp`,
+              reason: 'below_previous',
+              code: item.code,
+              previousProgress: prevBp,
+              value: certifiedCumBp,
+            });
+            continue;
+          }
+          if (certifiedCumBp < claimedBp && note === null) {
+            noteDetails.push({
+              field: `certifiedLines.${index}.note`,
+              reason: 'required_when_lower_than_claim',
+              code: item.code,
+            });
+          }
+          const value = weightedValueToRupiah(item.amount, certifiedCumBp);
+          normalized.push({
+            sovItemId: item.id,
+            certifiedCumQty: null,
+            certifiedCumBp,
+            certifiedCumValue: value,
+            note,
+          });
+        }
+      }
+
+      if (valueDetails.length > 0) {
+        throw ApiError.conflict(
+          'CERTIFIED_VALUE_INVALID',
+          'Nilai sertifikasi per item tidak valid',
+          valueDetails,
+        );
+      }
+      if (aboveDetails.length > 0) {
+        throw ApiError.conflict(
+          'CERTIFIED_ABOVE_CLAIM',
+          'Nilai tersertifikasi melebihi klaim pengajuan',
+          aboveDetails,
+        );
+      }
+      if (belowDetails.length > 0) {
+        throw ApiError.conflict(
+          'CERTIFIED_BELOW_PREVIOUS',
+          'Nilai tersertifikasi di bawah progres tersertifikasi sebelumnya',
+          belowDetails,
+        );
+      }
+      if (noteDetails.length > 0) {
+        throw ApiError.conflict(
+          'CERTIFIED_NOTE_REQUIRED',
+          'Alasan per baris wajib diisi bila nilai tersertifikasi lebih rendah dari klaim',
+          noteDetails,
+        );
+      }
+      if (seen.size !== revision.lines.length) {
+        const missing = revision.lines
+          .filter((line) => !seen.has(line.sovItemId))
+          .map((line) => ({ sovItemId: line.sovItemId, code: line.sovItem.code }));
+        throw ApiError.validation('Semua baris pengajuan wajib memiliki angka tersertifikasi', [
+          { field: 'certifiedLines', reason: 'missing_revision_lines', missing },
+        ]);
+      }
+
+      const certifiedJson = normalized.map((entry) => ({
+        sovItemId: entry.sovItemId,
+        certifiedCumQty: entry.certifiedCumQty,
+        certifiedCumBp: entry.certifiedCumBp,
+        certifiedCumValue: toMoney(entry.certifiedCumValue),
+        note: entry.note,
+      }));
+      const totalCertifiedValue = normalized.reduce(
+        (sum, entry) => sum + entry.certifiedCumValue,
+        0n,
+      );
+      await tx.paymentApplication.update({
+        where: { id: application.id },
+        data: {
+          status: 'CERTIFIED',
+          certifiedAt: now,
+          certifiedByUserId: auth.userId,
+          ownerDecision: 'CERTIFY',
+          ownerDecisionComment: storedComment,
+          ownerDecidedAt: now,
+          ownerDecidedByUserId: auth.userId,
+          certifiedLines: certifiedJson as unknown as Prisma.InputJsonArray,
+          updatedAt: now,
+        },
+      });
+      await this.audit.record({
+        auth,
+        organizationId: application.contract.contractorOrgId,
+        entityType: 'PaymentApplication',
+        entityId: application.id,
+        action: 'payment_application.owner_certified',
+        summary: `Owner menyertifikasi pengajuan ${application.number}`,
+        metadata: {
+          contractId: application.contractId,
+          periodId: application.periodId,
+          revisionNo: revision.revisionNo,
+          comment: storedComment,
+          lineCount: normalized.length,
+          certifiedCumValue: totalCertifiedValue.toString(),
+        },
+        client: tx,
+      });
+    });
+
+    return this.viewById(applicationId);
+  }
+
   private async computeStaleFlags(
     client: Prisma.TransactionClient | PrismaService,
     params: {
@@ -900,6 +1824,114 @@ export class PaymentApplicationsService {
     return flags;
   }
 
+  private async internalApprovedApplicationIds(applications: { id: string }[]): Promise<string[]> {
+    if (applications.length === 0) {
+      return [];
+    }
+    const requests = await this.prisma.approvalRequest.findMany({
+      where: {
+        entityType: 'PAYMENT_APPLICATION',
+        entityId: { in: applications.map((application) => application.id) },
+        status: 'APPROVED',
+      },
+      select: { entityId: true },
+    });
+    return [...new Set(requests.map((request) => request.entityId))];
+  }
+
+  private async findOwnerVisible(
+    auth: AuthContext,
+    applicationId: string,
+  ): Promise<{ id: string }> {
+    const application = await this.prisma.paymentApplication.findFirst({
+      where: {
+        id: applicationId,
+        contract: {
+          status: { in: ['ACTIVE', 'CLOSED'] },
+          project: {
+            ownerOrgId: auth.organizationId,
+            ownerAccess: { some: { userId: auth.userId } },
+          },
+        },
+      },
+      select: { id: true, status: true },
+    });
+    if (!application) {
+      throw ApiError.notFound('Pengajuan pembayaran tidak ditemukan');
+    }
+    const visibleStatuses: PaymentApplicationStatus[] = [
+      'OWNER_REVIEW',
+      'CERTIFIED',
+      'REJECTED',
+      'CANCELLED',
+    ];
+    if (visibleStatuses.includes(application.status)) {
+      return { id: application.id };
+    }
+    if (application.status === 'CHANGES_REQUESTED') {
+      const approved = await this.prisma.approvalRequest.findFirst({
+        where: {
+          entityType: 'PAYMENT_APPLICATION',
+          entityId: application.id,
+          status: 'APPROVED',
+        },
+        select: { id: true },
+      });
+      if (approved) {
+        return { id: application.id };
+      }
+    }
+    throw ApiError.notFound('Pengajuan pembayaran tidak ditemukan');
+  }
+
+  private async latestDecision(applicationId: string): Promise<{
+    status: string;
+    comment: string | null;
+    decidedAt: Date | null;
+  } | null> {
+    const application = await this.prisma.paymentApplication.findUnique({
+      where: { id: applicationId },
+      select: {
+        status: true,
+        ownerDecision: true,
+        ownerDecisionComment: true,
+        ownerDecidedAt: true,
+      },
+    });
+    if (
+      application &&
+      ((application.status === 'CHANGES_REQUESTED' &&
+        application.ownerDecision === 'REQUEST_CHANGES') ||
+        (application.status === 'REJECTED' && application.ownerDecision === 'REJECT'))
+    ) {
+      return {
+        status: application.status,
+        comment: application.ownerDecisionComment,
+        decidedAt: application.ownerDecidedAt,
+      };
+    }
+    const request = await this.prisma.approvalRequest.findFirst({
+      where: {
+        entityType: 'PAYMENT_APPLICATION',
+        entityId: applicationId,
+        status: { in: ['CHANGES_REQUESTED', 'REJECTED'] },
+      },
+      orderBy: { createdAt: 'desc' },
+      include: { steps: { orderBy: { stepNo: 'asc' } } },
+    });
+    if (!request) {
+      return null;
+    }
+    const stepWithComment = [...request.steps]
+      .reverse()
+      .find((step) => step.comment !== null && step.comment.length > 0);
+    return {
+      status: request.status,
+      comment: stepWithComment?.comment ?? null,
+      decidedAt: stepWithComment?.decidedAt ?? request.closedAt,
+    };
+  }
+
   private async findForContractor(
     auth: AuthContext,
     applicationId: string,
@@ -919,7 +1951,9 @@ export class PaymentApplicationsService {
       where: { id: applicationId },
       include: APPLICATION_INCLUDE,
     });
-    return this.toView(application);
+    const view = this.toView(application);
+    view.latestDecision = await this.latestDecision(applicationId);
+    return view;
   }
 
   private currentRevision(application: ApplicationWithDetails): RevisionWithDetails | null {
@@ -952,46 +1986,50 @@ export class PaymentApplicationsService {
     };
   }
 
+  private toRevisionView(revision: RevisionWithDetails): ApplicationRevisionView {
+    return {
+      id: revision.id,
+      revisionNo: revision.revisionNo,
+      contractVersionId: revision.contractVersionId,
+      contractVersionNo: revision.contractVersion.versionNo,
+      measurementId: revision.measurementId,
+      measurementRevisionNo: revision.measurement.revisionNo,
+      changeReason: revision.changeReason,
+      staleFlags: revision.staleFlags,
+      isStale: revision.staleFlags.length > 0,
+      createdAt: revision.createdAt,
+      lines: [...revision.lines]
+        .sort((a, b) => {
+          const orderDiff = a.sortOrder - b.sortOrder;
+          return orderDiff !== 0 ? orderDiff : a.sovItem.code.localeCompare(b.sovItem.code);
+        })
+        .map((line) => ({
+          id: line.id,
+          sovItemId: line.sovItemId,
+          code: line.sovItem.code,
+          description: line.sovItem.description,
+          category: line.sovItem.category,
+          measurementMode: line.sovItem.measurementMode,
+          unit: line.sovItem.unit,
+          quantity: line.sovItem.quantity?.toString() ?? null,
+          unitRate: line.sovItem.unitRate?.toString() ?? null,
+          itemAmount: toMoney(line.sovItem.amount),
+          claimedCumQty: line.claimedCumQty?.toString() ?? null,
+          claimedCumBp: line.claimedCumBp,
+          claimedCumValue: toMoney(line.claimedCumValue),
+          prevCertifiedCumQty: line.prevCertifiedCumQty?.toString() ?? null,
+          prevCertifiedCumBp: line.prevCertifiedCumBp,
+          prevCertifiedCumValue: toMoney(line.prevCertifiedCumValue),
+          sortOrder: line.sortOrder,
+        })),
+      adjustments: revision.adjustments.map((adjustment) => this.toAdjustmentView(adjustment)),
+    };
+  }
+
   private toView(application: ApplicationWithDetails): PaymentApplicationView {
     const revision = this.currentRevision(application);
     const revisionView: ApplicationRevisionView | null = revision
-      ? {
-          id: revision.id,
-          revisionNo: revision.revisionNo,
-          contractVersionId: revision.contractVersionId,
-          contractVersionNo: revision.contractVersion.versionNo,
-          measurementId: revision.measurementId,
-          measurementRevisionNo: revision.measurement.revisionNo,
-          changeReason: revision.changeReason,
-          staleFlags: revision.staleFlags,
-          isStale: revision.staleFlags.length > 0,
-          createdAt: revision.createdAt,
-          lines: [...revision.lines]
-            .sort((a, b) => {
-              const orderDiff = a.sortOrder - b.sortOrder;
-              return orderDiff !== 0 ? orderDiff : a.sovItem.code.localeCompare(b.sovItem.code);
-            })
-            .map((line) => ({
-              id: line.id,
-              sovItemId: line.sovItemId,
-              code: line.sovItem.code,
-              description: line.sovItem.description,
-              category: line.sovItem.category,
-              measurementMode: line.sovItem.measurementMode,
-              unit: line.sovItem.unit,
-              quantity: line.sovItem.quantity?.toString() ?? null,
-              unitRate: line.sovItem.unitRate?.toString() ?? null,
-              itemAmount: toMoney(line.sovItem.amount),
-              claimedCumQty: line.claimedCumQty?.toString() ?? null,
-              claimedCumBp: line.claimedCumBp,
-              claimedCumValue: toMoney(line.claimedCumValue),
-              prevCertifiedCumQty: line.prevCertifiedCumQty?.toString() ?? null,
-              prevCertifiedCumBp: line.prevCertifiedCumBp,
-              prevCertifiedCumValue: toMoney(line.prevCertifiedCumValue),
-              sortOrder: line.sortOrder,
-            })),
-          adjustments: revision.adjustments.map((adjustment) => this.toAdjustmentView(adjustment)),
-        }
+      ? this.toRevisionView(revision)
       : null;
     const claimedCumValue = (revisionView?.lines ?? []).reduce(
       (sum, line) => sum + line.claimedCumValue,
@@ -1033,6 +2071,13 @@ export class PaymentApplicationsService {
         prevCertifiedCumValue,
         claimedCurrentValue: claimedCumValue - prevCertifiedCumValue,
       },
+      latestDecision: null,
+      ownerDecision: application.ownerDecision,
+      ownerDecisionComment: application.ownerDecisionComment,
+      ownerDecidedAt: application.ownerDecidedAt,
+      ownerDecidedByUserId: application.ownerDecidedByUserId,
+      certifiedByUserId: application.certifiedByUserId,
+      certifiedLines: parseCertifiedLines(application.certifiedLines),
     };
   }
 }
