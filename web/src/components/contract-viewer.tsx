@@ -272,9 +272,27 @@ export function ContractViewer({
 
       <Stack direction="row" spacing={1} sx={{ mb: 3, flexWrap: 'wrap' }}>
         {variant === 'owner' ? (
-          <Button component={Link} href="/portal" variant="outlined" size="small">
-            Kembali ke portal
-          </Button>
+          <>
+            <Button component={Link} href="/portal" variant="outlined" size="small">
+              Kembali ke portal
+            </Button>
+            <Button
+              component={Link}
+              href={`/portal/contracts/${contractId}/payment-applications`}
+              variant="outlined"
+              size="small"
+            >
+              Pengajuan
+            </Button>
+            <Button
+              component={Link}
+              href={`/portal/contracts/${contractId}/certificates`}
+              variant="outlined"
+              size="small"
+            >
+              Sertifikat
+            </Button>
+          </>
         ) : contract.status === 'DRAFT' ? (
           <>
             <Button
@@ -345,6 +363,14 @@ export function ContractViewer({
               size="small"
             >
               Addendum
+            </Button>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/certificates`}
+              variant="outlined"
+              size="small"
+            >
+              Sertifikat
             </Button>
           </>
         ) : null}

@@ -44,6 +44,9 @@ export interface ApplicationLineView {
   prevCertifiedCumQty: string | null;
   prevCertifiedCumBp: number | null;
   prevCertifiedCumValue: number;
+  earnedCumQty: string | null;
+  earnedCumBp: number | null;
+  earnedCumValue: number;
   sortOrder: number;
 }
 
@@ -881,7 +884,16 @@ export class PaymentApplicationsService {
   }
 
   async preview(auth: AuthContext, applicationId: string): Promise<ApplicationPreviewView> {
-    const application = await this.findForContractor(auth, applicationId);
+    let application: ApplicationWithDetails;
+    if (auth.organizationType === 'OWNER') {
+      const visible = await this.findOwnerVisible(auth, applicationId);
+      application = await this.prisma.paymentApplication.findUniqueOrThrow({
+        where: { id: visible.id },
+        include: APPLICATION_INCLUDE,
+      });
+    } else {
+      application = await this.findForContractor(auth, applicationId);
+    }
     const revision = this.currentRevision(application);
     if (!revision) {
       throw ApiError.conflict(
@@ -2275,6 +2287,9 @@ export class PaymentApplicationsService {
   }
 
   private toRevisionView(revision: RevisionWithDetails): ApplicationRevisionView {
+    const earnedByItem = new Map(
+      revision.measurement.lines.map((line) => [line.sovItemId, line] as const),
+    );
     return {
       id: revision.id,
       revisionNo: revision.revisionNo,
@@ -2291,25 +2306,31 @@ export class PaymentApplicationsService {
           const orderDiff = a.sortOrder - b.sortOrder;
           return orderDiff !== 0 ? orderDiff : a.sovItem.code.localeCompare(b.sovItem.code);
         })
-        .map((line) => ({
-          id: line.id,
-          sovItemId: line.sovItemId,
-          code: line.sovItem.code,
-          description: line.sovItem.description,
-          category: line.sovItem.category,
-          measurementMode: line.sovItem.measurementMode,
-          unit: line.sovItem.unit,
-          quantity: line.sovItem.quantity?.toString() ?? null,
-          unitRate: line.sovItem.unitRate?.toString() ?? null,
-          itemAmount: toMoney(line.sovItem.amount),
-          claimedCumQty: line.claimedCumQty?.toString() ?? null,
-          claimedCumBp: line.claimedCumBp,
-          claimedCumValue: toMoney(line.claimedCumValue),
-          prevCertifiedCumQty: line.prevCertifiedCumQty?.toString() ?? null,
-          prevCertifiedCumBp: line.prevCertifiedCumBp,
-          prevCertifiedCumValue: toMoney(line.prevCertifiedCumValue),
-          sortOrder: line.sortOrder,
-        })),
+        .map((line) => {
+          const earned = earnedByItem.get(line.sovItemId);
+          return {
+            id: line.id,
+            sovItemId: line.sovItemId,
+            code: line.sovItem.code,
+            description: line.sovItem.description,
+            category: line.sovItem.category,
+            measurementMode: line.sovItem.measurementMode,
+            unit: line.sovItem.unit,
+            quantity: line.sovItem.quantity?.toString() ?? null,
+            unitRate: line.sovItem.unitRate?.toString() ?? null,
+            itemAmount: toMoney(line.sovItem.amount),
+            claimedCumQty: line.claimedCumQty?.toString() ?? null,
+            claimedCumBp: line.claimedCumBp,
+            claimedCumValue: toMoney(line.claimedCumValue),
+            prevCertifiedCumQty: line.prevCertifiedCumQty?.toString() ?? null,
+            prevCertifiedCumBp: line.prevCertifiedCumBp,
+            prevCertifiedCumValue: toMoney(line.prevCertifiedCumValue),
+            earnedCumQty: earned?.cumQty?.toString() ?? null,
+            earnedCumBp: earned?.cumPercentBp ?? null,
+            earnedCumValue: toMoney(earned?.earnedCumValue ?? 0n),
+            sortOrder: line.sortOrder,
+          };
+        }),
       adjustments: revision.adjustments.map((adjustment) => this.toAdjustmentView(adjustment)),
     };
   }

@@ -1268,7 +1268,7 @@ paths:
     get:
       tags: [Billing]
       operationId: previewPaymentApplication
-      description: Estimasi engine dengan asumsi sertifikasi penuh atas klaim saat ini; tidak membuat sertifikat/ledger/dokumen.
+      description: Estimasi engine dengan asumsi sertifikasi penuh atas klaim saat ini; tidak membuat sertifikat/ledger/dokumen. Dapat dibaca kontraktor atau owner yang berhak atas pengajuan terkirim (owner hanya melihat pengajuan yang telah lolos review internal).
       parameters:
         - $ref: '#/components/parameters/ApplicationId'
       responses:

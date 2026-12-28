@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Box, Button, Paper, Stack, Typography } from '@mui/material';
 import { ApiClientError, apiFetch } from '@/lib/api';
+import type { CertificateSummary } from '@/lib/certificates';
 import type { ChangeOrder } from '@/lib/change-orders';
 import { formatRupiah } from '@/lib/format';
 
@@ -29,6 +30,21 @@ interface ProjectView {
   status: string;
   ownerOrg: { id: string; name: string } | null;
   contracts: ProjectContractSummary[];
+}
+
+interface OwnerApplicationSummary {
+  id: string;
+  number: string;
+  periodLabel: string;
+  periodSequence: number;
+  status: string;
+  currentRevisionNo: number;
+  totals: {
+    claimedCumValue: number;
+    prevCertifiedCumValue: number;
+    claimedCurrentValue: number;
+  };
+  certificate: CertificateSummary | null;
 }
 
 export default function OwnerPortalPage() {
@@ -71,6 +87,34 @@ export default function OwnerPortalPage() {
     retry: false,
   });
 
+  const pendingApplicationsQuery = useQuery({
+    queryKey: [
+      'portal-pending-applications',
+      projects?.map((project) => project.id).join(',') ?? '',
+    ],
+    queryFn: async () => {
+      const contracts = (projects ?? []).flatMap((project) =>
+        project.contracts.map((contract) => ({ ...contract, projectName: project.name })),
+      );
+      const groups = await Promise.all(
+        contracts.map(async (contract) => {
+          const applications = await apiFetch<OwnerApplicationSummary[]>(
+            `/api/v1/contracts/${contract.id}/payment-applications?status=OWNER_REVIEW`,
+          );
+          return applications.map((application) => ({
+            application,
+            contractId: contract.id,
+            contractNumber: contract.number,
+            contractTitle: contract.title,
+          }));
+        }),
+      );
+      return groups.flat();
+    },
+    enabled: meQuery.isSuccess && projectsQuery.isSuccess,
+    retry: false,
+  });
+
   if (meQuery.isLoading) {
     return (
       <Box sx={{ maxWidth: 1040, mx: 'auto', px: 2, py: 5 }}>
@@ -93,6 +137,7 @@ export default function OwnerPortalPage() {
   }
 
   const pending = pendingQuery.data ?? [];
+  const pendingApplications = pendingApplicationsQuery.data ?? [];
 
   return (
     <Box sx={{ maxWidth: 1040, mx: 'auto', px: 2, py: { xs: 4, md: 5 } }}>
@@ -175,6 +220,65 @@ export default function OwnerPortalPage() {
           </Stack>
         </Box>
 
+        <Box component="section" id="pengajuan">
+          <Typography variant="h3" component="h2" sx={{ mb: 1.5 }}>
+            Menunggu review pengajuan
+          </Typography>
+          {pendingApplicationsQuery.isError ? (
+            <Alert severity="error">
+              {pendingApplicationsQuery.error instanceof ApiClientError
+                ? pendingApplicationsQuery.error.message
+                : 'Antrean pengajuan tidak dapat dimuat.'}
+            </Alert>
+          ) : null}
+          {pendingApplicationsQuery.isSuccess && pendingApplications.length === 0 ? (
+            <Paper sx={{ p: 2.5 }}>
+              <Typography color="text.secondary">
+                Tidak ada pengajuan pembayaran yang menunggu keputusan Anda.
+              </Typography>
+            </Paper>
+          ) : null}
+          <Stack spacing={1.5}>
+            {pendingApplications.map((item) => (
+              <Paper key={item.application.id} sx={{ p: 2.5 }}>
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  spacing={2}
+                  sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' } }}
+                >
+                  <Box>
+                    <Typography
+                      sx={{
+                        fontFamily: 'var(--font-mono)',
+                        fontSize: '0.75rem',
+                        letterSpacing: '0.06em',
+                        color: 'text.secondary',
+                      }}
+                    >
+                      {item.application.number} · KONTRAK {item.contractNumber}
+                    </Typography>
+                    <Typography variant="h3" component="h3" sx={{ mt: 0.5 }}>
+                      {item.application.periodSequence}. {item.application.periodLabel}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {item.contractTitle} · revisi {item.application.currentRevisionNo} · klaim
+                      periode ini {formatRupiah(item.application.totals.claimedCurrentValue)}
+                    </Typography>
+                  </Box>
+                  <Button
+                    component={Link}
+                    href={`/portal/contracts/${item.contractId}/payment-applications/${item.application.id}`}
+                    variant="contained"
+                    size="small"
+                  >
+                    Tinjau pengajuan
+                  </Button>
+                </Stack>
+              </Paper>
+            ))}
+          </Stack>
+        </Box>
+
         <Box component="section">
           <Typography variant="h3" component="h2" sx={{ mb: 1.5 }}>
             Proyek Anda
@@ -236,14 +340,32 @@ export default function OwnerPortalPage() {
                             {formatRupiah(contract.baselineContractSum)}
                           </Typography>
                         </Box>
-                        <Button
-                          component={Link}
-                          href={`/portal/contracts/${contract.id}`}
-                          variant="outlined"
-                          size="small"
-                        >
-                          Lihat kontrak & versi
-                        </Button>
+                        <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
+                          <Button
+                            component={Link}
+                            href={`/portal/contracts/${contract.id}`}
+                            variant="outlined"
+                            size="small"
+                          >
+                            Lihat kontrak & versi
+                          </Button>
+                          <Button
+                            component={Link}
+                            href={`/portal/contracts/${contract.id}/payment-applications`}
+                            variant="outlined"
+                            size="small"
+                          >
+                            Pengajuan
+                          </Button>
+                          <Button
+                            component={Link}
+                            href={`/portal/contracts/${contract.id}/certificates`}
+                            variant="outlined"
+                            size="small"
+                          >
+                            Sertifikat
+                          </Button>
+                        </Stack>
                       </Stack>
                     ))}
                   </Stack>

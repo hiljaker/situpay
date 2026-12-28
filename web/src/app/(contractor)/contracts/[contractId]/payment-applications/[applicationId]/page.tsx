@@ -28,6 +28,7 @@ import {
   Typography,
 } from '@mui/material';
 import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
+import { describeApiDetails as describeDetails } from '@/lib/api-details';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
 import type { MeasurementView } from '@/lib/measurements';
 import { bpToPercentInput, percentInputToBp } from '@/lib/policy';
@@ -80,6 +81,29 @@ interface PaymentApplication {
   createdAt: string;
   updatedAt: string;
   submittedAt: string | null;
+  certifiedAt: string | null;
+  ownerDecision: string | null;
+  ownerDecisionComment: string | null;
+  ownerDecidedAt: string | null;
+  ownerDecidedByUserId: string | null;
+  certifiedByUserId: string | null;
+  certifiedLines:
+    | {
+        sovItemId: string;
+        certifiedCumQty: string | null;
+        certifiedCumBp: number | null;
+        certifiedCumValue: number;
+        note: string | null;
+      }[]
+    | null;
+  certificate: {
+    id: string;
+    certificateNo: string;
+    invoiceNo: string | null;
+    issueDate: string;
+    dueDate: string | null;
+    netPayable: number;
+  } | null;
   currentRevision: {
     id: string;
     revisionNo: number;
@@ -167,33 +191,6 @@ function emptyAdjustment(): AdjustmentForm {
     affectsInvoiceDpp: true,
     referenceCertificateId: '',
   };
-}
-
-function describeDetails(details: unknown[] | undefined): string[] {
-  if (!details) {
-    return [];
-  }
-  return details.map((detail) => {
-    if (typeof detail === 'string') {
-      return detail;
-    }
-    if (detail !== null && typeof detail === 'object') {
-      const record = detail as Record<string, unknown>;
-      const parts = [
-        typeof record.field === 'string' ? record.field : null,
-        typeof record.reason === 'string' ? record.reason : null,
-        typeof record.code === 'string' ? `item ${record.code}` : null,
-        typeof record.earnedProgress === 'string' || typeof record.earnedProgress === 'number'
-          ? `earned ${String(record.earnedProgress)}`
-          : null,
-        typeof record.certifiedProgress === 'string' || typeof record.certifiedProgress === 'number'
-          ? `certified ${String(record.certifiedProgress)}`
-          : null,
-      ].filter((part): part is string => part !== null);
-      return parts.length > 0 ? parts.join(' · ') : JSON.stringify(record);
-    }
-    return String(detail);
-  });
 }
 
 function staleLabel(flag: string): string {
@@ -570,6 +567,16 @@ export default function PaymentApplicationPage() {
         >
           Daftar pengajuan
         </Button>
+        {application.certificate ? (
+          <Button
+            component={Link}
+            href={`/contracts/${contractId}/certificates/${application.certificate.id}`}
+            variant="contained"
+            size="small"
+          >
+            Sertifikat {application.certificate.certificateNo}
+          </Button>
+        ) : null}
       </Stack>
 
       <Stack spacing={2}>
@@ -598,7 +605,19 @@ export default function PaymentApplicationPage() {
           </Alert>
         ) : null}
         {application.status === 'CERTIFIED' ? (
-          <Alert severity="success">Pengajuan sudah disertifikasi owner.</Alert>
+          <Alert severity="success">
+            Pengajuan sudah disertifikasi owner
+            {application.ownerDecisionComment ? `: "${application.ownerDecisionComment}"` : ''}.
+            {application.certificate
+              ? ` Sertifikat ${application.certificate.certificateNo}${
+                  application.certificate.invoiceNo
+                    ? ` / invoice ${application.certificate.invoiceNo}`
+                    : ''
+                } · net payable ${formatRupiah(application.certificate.netPayable)} · jatuh tempo ${
+                  application.certificate.dueDate ?? '—'
+                }.`
+              : ''}
+          </Alert>
         ) : null}
         {application.status === 'REJECTED' ? (
           <Alert severity="error">
@@ -1037,6 +1056,59 @@ export default function PaymentApplicationPage() {
             </Stack>
           ) : null}
         </Paper>
+
+        {application.certifiedLines && application.certifiedLines.length > 0 ? (
+          <Paper sx={{ p: 2.5 }}>
+            <Typography variant="h3" component="h2" sx={{ mb: 1 }}>
+              Sertifikasi owner per item
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+              Keputusan {application.ownerDecision ?? '—'}
+              {application.ownerDecidedAt
+                ? ` pada ${new Date(application.ownerDecidedAt).toLocaleString('id-ID')}`
+                : ''}
+              {application.ownerDecisionComment ? ` — "${application.ownerDecisionComment}"` : ''}.
+            </Typography>
+            <TableContainer>
+              <Table size="small" aria-label="Sertifikasi owner per item">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Kode</TableCell>
+                    <TableCell>Uraian</TableCell>
+                    <TableCell align="right">Sertifikasi kumulatif</TableCell>
+                    <TableCell align="right">Nilai kumulatif</TableCell>
+                    <TableCell>Catatan</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {revision.lines.map((line) => {
+                    const certified = application.certifiedLines?.find(
+                      (entry) => entry.sovItemId === line.sovItemId,
+                    );
+                    if (!certified) {
+                      return null;
+                    }
+                    return (
+                      <TableRow key={line.id}>
+                        <TableCell sx={{ fontFamily: 'var(--font-mono)' }}>{line.code}</TableCell>
+                        <TableCell>{line.description}</TableCell>
+                        <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
+                          {line.measurementMode === 'QUANTITY'
+                            ? formatNumber(Number(certified.certifiedCumQty ?? '0'))
+                            : formatBasisPoints(certified.certifiedCumBp ?? 0)}
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
+                          {formatRupiah(certified.certifiedCumValue)}
+                        </TableCell>
+                        <TableCell>{certified.note ?? '—'}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </Paper>
+        ) : null}
 
         <Paper sx={{ p: 2.5 }}>
           <Typography variant="h3" component="h2" sx={{ mb: 1.5 }}>

@@ -652,6 +652,10 @@ describe('Payment application owner review & certification (e2e)', () => {
       comment: 'Draft internal',
     });
     expect(onDraft.status).toBe(404);
+    const draftPreview = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${draftId}/preview`)
+      .set('Cookie', ctx.ownerReviewer.cookie);
+    expect(draftPreview.status).toBe(404);
     const submitted = await request(app.getHttpServer())
       .post(`/api/v1/payment-applications/${draftId}/submit`)
       .set(WEB_HEADERS)
@@ -664,5 +668,87 @@ describe('Payment application owner review & certification (e2e)', () => {
       comment: 'Masih internal review',
     });
     expect(onInternal.status).toBe(404);
+    const internalPreview = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${draftId}/preview`)
+      .set('Cookie', ctx.ownerReviewer.cookie);
+    expect(internalPreview.status).toBe(404);
+  });
+
+  it('exposes earned progress on application lines and a server-computed preview to owners', async () => {
+    const ctx = await setupSubmittedApplication();
+
+    const ownerView = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${ctx.applicationId}`)
+      .set('Cookie', ctx.ownerReviewer.cookie);
+    expect(ownerView.status).toBe(200);
+    expect(ownerView.body.currentRevision.lines).toEqual([
+      expect.objectContaining({
+        code: '1.1',
+        prevCertifiedCumQty: '20',
+        claimedCumQty: '60',
+        earnedCumQty: '60',
+        earnedCumBp: null,
+        earnedCumValue: 600_000_000,
+      }),
+      expect.objectContaining({
+        code: '2.1',
+        prevCertifiedCumBp: 1000,
+        claimedCumBp: 3000,
+        earnedCumQty: null,
+        earnedCumBp: 3000,
+        earnedCumValue: -30_000_000,
+      }),
+    ]);
+
+    const preview = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${ctx.applicationId}/preview`)
+      .set('Cookie', ctx.ownerViewer.cookie);
+    expect(preview.status).toBe(200);
+    expect(preview.body).toMatchObject({
+      applicationId: ctx.applicationId,
+      status: 'OWNER_REVIEW',
+      isEstimate: true,
+      isStale: false,
+      staleFlags: [],
+      currentWorkValue: 380_000_000,
+      advanceRecovery: 76_000_000,
+      retentionWithheld: 19_000_000,
+      invoiceDpp: 285_000_000,
+      ppnAmount: 31_350_000,
+      pphAmount: 7_552_500,
+      netPayable: 308_797_500,
+    });
+    expect(preview.body.lines).toEqual([
+      expect.objectContaining({
+        sovItemId: ctx.quantityItemId,
+        code: '1.1',
+        previousCertifiedCumValue: 200_000_000,
+        claimedCumValue: 600_000_000,
+        currentValue: 400_000_000,
+      }),
+      expect.objectContaining({
+        sovItemId: ctx.weightItemId,
+        code: '2.1',
+        previousCertifiedCumValue: -10_000_000,
+        claimedCumValue: -30_000_000,
+        currentValue: -20_000_000,
+      }),
+    ]);
+
+    const reviewerPreview = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${ctx.applicationId}/preview`)
+      .set('Cookie', ctx.ownerReviewer.cookie);
+    expect(reviewerPreview.status).toBe(200);
+    for (const cookie of [ctx.ownerNoAccess.cookie, ctx.ownerOtherOrg.cookie]) {
+      const hidden = await request(app.getHttpServer())
+        .get(`/api/v1/payment-applications/${ctx.applicationId}/preview`)
+        .set('Cookie', cookie);
+      expect(hidden.status).toBe(404);
+    }
+    const contractorPreview = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${ctx.applicationId}/preview`)
+      .set('Cookie', ctx.qs.cookie);
+    expect(contractorPreview.status).toBe(200);
+    expect(contractorPreview.body.netPayable).toBe(308_797_500);
   });
 });
