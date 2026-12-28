@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: install db-up db-down dev build format format-check lint typecheck test-unit test-integration test-web test-browser test-load benchmark openapi-lint security verify prisma-migrate prisma-dev
+.PHONY: install db-up db-down dev build format format-check lint typecheck test-unit test-integration test-web test-browser test-load benchmark smoke openapi-lint security verify prisma-migrate prisma-dev
 
 install:
 	pnpm install
@@ -44,6 +44,9 @@ test-load:
 
 benchmark:
 	pnpm benchmark
+
+smoke:
+	pnpm smoke
 
 test-integration:
 	pnpm test:integration

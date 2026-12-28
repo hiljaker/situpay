@@ -1,6 +1,6 @@
 # Runbook — Situpay v1
 
-> Status: draft (v0.1, 2026-12-28) — **rencana operasional; belum diuji karena implementasi belum ada.**
+> Status: **terverifikasi (v1, 2026-12-28)** — deployment produksi sudah dijalankan dan di-smoke test; keterbatasan operasional dicatat di §11.
 > Audience: owner/operator, implementation agent
 > Depends on: 10-srs, 11-architecture
 
@@ -94,6 +94,7 @@ Kata sandi semua akun demo: `SitupayDemo123!` (hash Argon2id tetap di `api/prism
 | Browser E2E + axe (butuh API+worker+web hidup + DB ter-seed) | `pnpm test:browser` (lihat langkah di bawah) |
 | OpenAPI lint & coverage | `make openapi-lint` |
 | Security scan | `make security` (gitleaks, npm audit) |
+| Smoke test API + web (read-only) | `SMOKE_API_URL=... SMOKE_WEB_URL=... pnpm smoke` |
 | Benchmark engine & PDF | `pnpm benchmark` |
 | Load test autocannon (API hidup + DB seed; mutasi draft addendum) | `LOAD_BASE_URL=... LOAD_WEB_ORIGIN=... pnpm test:load` |
 | Ukur bundle web (setelah build) | `pnpm --filter @situpay/web build && pnpm measure:bundle` |
@@ -114,21 +115,45 @@ E2E_WEB_URL=http://localhost:13000 E2E_API_URL=http://localhost:18080 pnpm test:
 
 Catatan: layar pembuatan proyek & kontrak draft belum tersedia di web; skenario browser membuat shell proyek/kontrak lewat API lalu menguji editor SOV, periode, opname, pengajuan, approval, review/certify owner, dokumen/verifikasi, pembayaran, dan penerimaan undangan lewat UI. CI menjalankan job `browser` dengan PostgreSQL service, seed deterministik, worker, API, dan web.
 
-## 6. Deploy produksi
+## 6. Deploy produksi (terpasang)
 
-Urutan:
+URL produksi (2026-12-28):
 
-1. **Neon**: buat project & branch produksi; ambil `DATABASE_URL` (pooled) dan `DIRECT_DATABASE_URL` (direct). Jalankan `prisma migrate deploy` memakai direct URL pada release command Railway (atau manual pada rilis pertama).
-2. **Cloudflare R2**: buat bucket privat `situpay-documents`; buat API token dengan izin object read/write; catat endpoint, access key, secret.
-3. **Railway**: satu project, dua service dari repo yang sama:
-   - `api`: Dockerfile `api/`, command HTTP (`start:prod`), port dari env, health check `/readyz`;
-   - `worker`: image sama, command `start:worker:prod`; jalankan minimal 1 replika.
-   - Set env bersama (`DATABASE_URL`, `DIRECT_DATABASE_URL`, `SESSION_SECRET`, `WEB_ORIGINS`, `S3_*`, `RESEND_*`, `COOKIE_SECURE=true`, `COOKIE_SAMESITE=none`).
-4. **Vercel**: project `web/`; env `NEXT_PUBLIC_API_URL=https://<api>.up.railway.app`; deploy; catat URL produksi, lalu masukkan ke `WEB_ORIGINS`/`WEB_URL` di Railway dan redeploy API.
-5. **Seed demo** (opsional di produksi): jalankan `seed` sekali (idempotent; tidak menimpa data non-demo); `seed:reset` hanya untuk lingkungan sintetis dan ditolak di production.
-6. **Smoke test**: `/healthz`, `/readyz` 200; login demo; buat/muat proyek; verifikasi dokumen; Playwright smoke terhadap URL produksi.
+| Komponen | Provider | URL / konfigurasi |
+| --- | --- | --- |
+| Web | Vercel | `https://situpay.vercel.app` (Root Directory `web`, include files outside root, `NEXT_PUBLIC_API_URL=https://situpayapi-production.up.railway.app`) |
+| API | Railway `@situpay/api` | `https://situpayapi-production.up.railway.app` — Builder Dockerfile `api/Dockerfile`, healthcheck `/readyz`, port 8080 |
+| Worker | Railway `situpay-worker` | tanpa public domain — image sama, Custom Start Command `node dist/worker.js` |
+| Database | Neon PostgreSQL | pooled untuk runtime (`DATABASE_URL` + `&schema=public`), direct untuk migrasi |
+| Dokumen | Cloudflare R2 | bucket privat `situpay-documents`, `S3_REGION=auto`, `S3_FORCE_PATH_STYLE=false` |
 
-Catatan cookie lintas domain: web di `*.vercel.app`, API di `*.up.railway.app` → `SameSite=None; Secure`; tanpa ini browser tidak mengirim cookie sesi. Jika memakai custom domain, perbarui `WEB_ORIGINS` & `WEB_URL`.
+Langkah yang dijalankan:
+
+1. **Neon**: buat database; jalankan migrasi dari laptop memakai **direct URL** (Prisma dipin 6.19.3; jangan pakai `npx prisma` karena akan mengunduh Prisma 7 yang menolak `url` di `schema.prisma`):
+   ```bash
+   DATABASE_URL="<NEON_DIRECT_URL>&schema=public" \
+     pnpm --filter @situpay/api exec prisma migrate deploy
+   DATABASE_URL="<NEON_DIRECT_URL>&schema=public" NODE_ENV=production \
+     pnpm --filter @situpay/api seed   # sekali; idempotent; jangan seed:reset di production
+   ```
+2. **Cloudflare R2**: bucket privat `situpay-documents`; token Object Read & Write; endpoint `https://<account_id>.r2.cloudflarestorage.com`; bucket kosong terverifikasi via HeadBucket/ListObjects.
+3. **Railway**: satu project, dua service dari repo `hiljaker/situpay` branch `main`:
+   - Keduanya memakai **Builder Dockerfile** dengan Dockerfile Path `api/Dockerfile` (root directory kosong, Build Command kosong, pre-deploy step kosong, Config-as-code kosong).
+   - `@situpay/api`: Custom Start Command `node dist/main.js`, Public Networking aktif (port 8080), Healthcheck `/readyz`.
+   - `situpay-worker`: Custom Start Command `node dist/worker.js`, tanpa public domain, tanpa healthcheck HTTP.
+   - Env (sama persis di kedua service): `NODE_ENV=production`, `PORT=8080`, `DATABASE_URL`, `SESSION_SECRET`, `SESSION_TTL_DAYS=7`, `COOKIE_SECURE=true`, `COOKIE_SAMESITE=none`, `LOG_LEVEL=info`, `WORKER_POLL_MS=1000`, `S3_ENDPOINT`, `S3_REGION=auto`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE=false`, `WEB_ORIGINS=https://situpay.vercel.app`, `WEB_URL=https://situpay.vercel.app`.
+   - Image Docker menginstal `openssl` + `ca-certificates` agar Prisma mendeteksi versi OpenSSL (menghilangkan warning `Prisma failed to detect the libssl/openssl version`).
+4. **Vercel**: import repo, Root Directory `web`, aktifkan include source files outside root, Node 24.x, env `NEXT_PUBLIC_API_URL=https://situpayapi-production.up.railway.app`, deploy. Setelah domain didapat, update `WEB_ORIGINS` & `WEB_URL` di kedua service Railway lalu redeploy.
+5. **Smoke test** (read-only):
+   ```bash
+   SMOKE_API_URL=https://situpayapi-production.up.railway.app \
+   SMOKE_WEB_URL=https://situpay.vercel.app \
+     pnpm smoke
+   ```
+   Hasil 2026-12-28: `ok: true` — `/healthz` ok, `/readyz` database up & storage up, web `/` & `/login` 200, login admin & owner demo berhasil (cookie HttpOnly/Secure/SameSite=None), proyek seed terlihat, verifikasi kode acak 404.
+6. **Smoke alur dokumen di produksi** (2026-12-28): owner `owner.reviewer@klien.test` menyertifikasi `PA-KTR-SWASTA-01-3` → `PC-KTR-SWASTA-01-3` / `INV-KTR-SWASTA-01-3`; worker merender 2 dokumen hingga `READY`; unduh PDF via signed URL R2 (9.078 byte, `%PDF-`); SHA-256 PDF cocok dengan `pdf_sha256` verifikasi publik; `GET /api/v1/verify/{code}` & halaman `https://situpay.vercel.app/verify/{code}` 200. Smoke browser Playwright (admin dashboard, portal owner, halaman verifikasi) juga lulus.
+
+Catatan cookie lintas domain: web di `*.vercel.app`, API di `*.up.railway.app` → `SameSite=None; Secure`; tanpa ini browser tidak mengirim cookie sesi. Jika memakai custom domain, perbarui `WEB_ORIGINS` & `WEB_URL` di kedua service Railway.
 
 ## 7. Rollback & migrasi
 
@@ -164,3 +189,14 @@ Catatan cookie lintas domain: web di `*.vercel.app`, API di `*.up.railway.app` �
 - `10-srs.md` §8 (deployment), `11-architecture.md` §11.
 - ADR deployment: `adr/0011-deployment-jobs.md`.
 - Konfigurasi CI: `adr/0012-testing-quality-gates.md`.
+
+## 11. Keterbatasan operasional yang diketahui
+
+- Rate limiter in-memory per instance API; jika API diskalakan >1 replika, butuh store bersama (Redis) atau rate limit di edge.
+- Belum ada PostgreSQL RLS; isolasi tenant ditegakkan di service + test (`docs/18-security-report.md`).
+- Prisma dipin 6.19.3; upgrade ke Prisma 7 membutuhkan `prisma.config.ts` + driver adapter (belum dilakukan). Selalu panggil `pnpm exec prisma`, jangan `npx prisma`.
+- Layar web pembuatan proyek/kontrak draft belum ada.
+- Worker berjalan 1 replika; aman untuk skala demo. Job queue berbasis tabel PostgreSQL; housekeeping job/idempotency lama belum otomatis.
+- Belum ada runner E2E API terpisah (`test:e2e`); cakupan ada di integration test + Playwright.
+- Pagination belum seragam pada semua list per kontrak; load test transisi approval/certify belum diukur terpisah (`docs/19-performance-report.md` §4).
+- Bucket R2 privat; jangan tambahkan public access. Signed URL dokumen maksimum 300 detik.

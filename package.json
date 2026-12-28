@@ -19,6 +19,7 @@
     "benchmark": "pnpm --filter @situpay/api benchmark",
     "test:load": "node scripts/load-test.mjs",
     "measure:bundle": "node scripts/measure-bundle.mjs",
+    "smoke": "node scripts/smoke.mjs",
     "test:e2e": "pnpm --filter @situpay/api test:e2e",
     "openapi:lint": "node scripts/openapi-lint.mjs"
   },
