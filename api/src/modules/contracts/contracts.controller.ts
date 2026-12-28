@@ -105,6 +105,18 @@ export class ContractsController {
     return this.contracts.activate(auth, contractId, dto);
   }
 
+  @Post('contracts/:contractId/close')
+  @Idempotent()
+  @HttpCode(200)
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles('CONTRACTOR_ADMIN')
+  close(
+    @CurrentAuth() auth: AuthContext,
+    @Param('contractId') contractId: string,
+  ): Promise<ContractView> {
+    return this.contracts.close(auth, contractId);
+  }
+
   @Get('contracts/:contractId/versions')
   @UseGuards(SessionAuthGuard, RolesGuard)
   @Roles(...CONTRACT_READ_ROLES)

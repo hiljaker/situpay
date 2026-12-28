@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiFetch, apiUpload } from '@/lib/api';
+import { apiFetch, apiUpload, createIdempotencyKey } from '@/lib/api';
 import type {
   BuiltinPresetCode,
   ContractPolicy,
@@ -317,6 +317,38 @@ export function useSaveContractPolicy(
       await queryClient.invalidateQueries({
         queryKey: queryKeys.contracts.detail(contractId),
       });
+    },
+    onError: async (error) => {
+      await options?.onError?.(error);
+    },
+  });
+}
+
+export function useCloseContract(
+  contractId: string,
+  options?: {
+    onSuccess?: (contract: ContractDetail) => void | Promise<void>;
+    onError?: (error: Error) => void | Promise<void>;
+  },
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<ContractDetail>(`/api/v1/contracts/${contractId}/close`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': createIdempotencyKey('close-contract') },
+        body: {},
+      }),
+    onSuccess: async (updated) => {
+      queryClient.setQueryData(queryKeys.contracts.detail(contractId), updated);
+      await options?.onSuccess?.(updated);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.contracts.detail(contractId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.dashboard() }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.contracts.certificates(contractId),
+        }),
+      ]);
     },
     onError: async (error) => {
       await options?.onError?.(error);

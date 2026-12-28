@@ -2706,6 +2706,36 @@ paths:
                 additionalProperties: true
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/close:
+    post:
+      tags: [Contracts]
+      operationId: closeContract
+      description: Menutup kontrak ACTIVE → CLOSED (Contractor Admin, idempotent). Prasyarat CT-19 — event FHO CONFIRMED, semua periode CLOSED, tidak ada pengajuan pembayaran berjalan, saldo retensi 0. Gagal → 409 CONTRACT_CLOSE_BLOCKED dengan daftar penghambat. Setelah CLOSED, periode/pengajuan baru ditolak; piutang tetap dapat dibaca.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Kontrak berstatus CLOSED
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: CONTRACT_CLOSE_BLOCKED (details berisi daftar penghambat) atau CONTRACT_STATE_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/contracts/{contractId}/versions:
     get:
       tags: [Contracts]

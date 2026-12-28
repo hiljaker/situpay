@@ -101,6 +101,7 @@ const requiredOperations = [
   'patch /api/v1/policy-presets/{presetId}',
   'delete /api/v1/policy-presets/{presetId}',
   'post /api/v1/contracts/{contractId}/activate',
+  'post /api/v1/contracts/{contractId}/close',
   'get /api/v1/contracts/{contractId}/versions',
   'get /api/v1/contracts/{contractId}/versions/{versionNo}',
   'get /api/v1/contracts/{contractId}/versions/{versionNo}/sov',
