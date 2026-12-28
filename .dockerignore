@@ -1,0 +1,14 @@
+.git
+.github
+node_modules
+web/.next
+web/node_modules
+api/node_modules
+api/dist
+coverage
+docs
+.env
+.env.*
+!.env.example
+playwright-report
+test-results

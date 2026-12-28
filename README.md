@@ -6,8 +6,37 @@
 
 ## Status
 
-**Perancangan v0.1 selesai (draft, 2026-12-28). Implementasi belum dimulai.**  
-Dokumen produk, domain, arsitektur, dan backlog Jira (project STP) disiapkan sebelum kode. Semua metrik hasil di dokumen masih `TBD`.
+Perancangan v0.1 selesai (2026-12-28). Implementasi berjalan per sprint di Jira **STP**:
+
+- **Sprint 1 — Fondasi, Auth & Akses** (sedang dikerjakan): monorepo NestJS 11 + Next.js 16, Docker Compose (PostgreSQL 16 + S3Mock), Prisma baseline, auth/session, organisasi/RBAC, undangan owner, OpenAPI, CI.
+- Sprint 2–11 masih di backlog.
+
+Metrik hasil di `docs/17-case-study.md` tetap `TBD` sampai diukur.
+
+## Menjalankan lokal
+
+Prasyarat: Node.js 24+, pnpm 10+, Docker Desktop.
+
+```bash
+cp .env.example .env
+pnpm install
+docker compose up -d postgres s3mock   # PostgreSQL :54320 dan S3Mock :9010 (port dapat diubah di .env)
+pnpm --filter @situpay/api prisma:generate
+pnpm --filter @situpay/api prisma:migrate
+pnpm dev                                # API :8080 + web :3000
+```
+
+Perintah verifikasi:
+
+```bash
+pnpm format:check && pnpm lint && pnpm typecheck
+pnpm test:unit                          # unit API + test web (Vitest)
+pnpm test:integration                   # butuh PostgreSQL test (Docker) — membuat/migrasi DB situpay_test
+pnpm openapi:lint                       # validasi api/openapi.yaml + cek cakupan operasi
+pnpm build
+```
+
+CI (`.github/workflows/ci.yml`) menjalankan tiga job: **quality** (format, lint, typecheck, unit, OpenAPI, build), **integration** (PostgreSQL service + Prisma migrate deploy + Jest integration), dan **security** (gitleaks + `pnpm audit --audit-level high`).
 
 ## Yang akan dibangun (v1)
 

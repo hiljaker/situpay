@@ -1,0 +1,790 @@
+openapi: 3.1.0
+info:
+  title: Situpay API
+  version: 0.1.0
+  description: |
+    Kontrak API Situpay — construction progress billing & financial operations.
+    Endpoint yang tersedia saat ini mencakup fondasi Sprint 1: identitas & sesi,
+    organisasi & membership, serta undangan owner. Endpoint domain berikutnya
+    ditambahkan bertahap sesuai backlog STP.
+servers:
+  - url: http://localhost:8080
+    description: Lokal
+  - url: https://api.situpay.example
+    description: Produksi (placeholder)
+tags:
+  - name: Health
+  - name: Auth
+  - name: Organizations
+  - name: Invitations
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: healthz
+      security: []
+      responses:
+        '200':
+          description: Liveness
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /api/v1/auth/register-contractor:
+    post:
+      tags: [Auth]
+      operationId: registerContractor
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterContractorRequest'
+      responses:
+        '201':
+          description: Organisasi kontraktor, user admin, dan sesi dibuat
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login berhasil; token sesi baru diterbitkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '204':
+          description: Sesi dicabut
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      operationId: getMe
+      responses:
+        '200':
+          description: User, organisasi yang diikuti, dan organisasi aktif
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/auth/switch-org:
+    post:
+      tags: [Auth]
+      operationId: switchOrganization
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwitchOrgRequest'
+      responses:
+        '200':
+          description: Organisasi aktif diganti
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/auth/profile:
+    patch:
+      tags: [Auth]
+      operationId: updateProfile
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+      responses:
+        '200':
+          description: Profil diperbarui
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/auth/change-password:
+    post:
+      tags: [Auth]
+      operationId: changePassword
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: Kata sandi diperbarui; sesi lain dicabut
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/organizations/current:
+    get:
+      tags: [Organizations]
+      operationId: getCurrentOrganization
+      responses:
+        '200':
+          description: Profil organisasi aktif
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [Organizations]
+      operationId: updateCurrentOrganization
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrganizationRequest'
+      responses:
+        '200':
+          description: Profil organisasi diperbarui
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/organizations/current/members:
+    get:
+      tags: [Organizations]
+      operationId: listOrganizationMembers
+      responses:
+        '200':
+          description: Daftar anggota organisasi aktif
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OrganizationMember'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/members/{membershipId}/roles:
+    patch:
+      tags: [Organizations]
+      operationId: updateMemberRoles
+      parameters:
+        - $ref: '#/components/parameters/MembershipId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemberRolesRequest'
+      responses:
+        '200':
+          description: Role anggota diperbarui
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationMember'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/members/{membershipId}:
+    delete:
+      tags: [Organizations]
+      operationId: removeOrganizationMember
+      parameters:
+        - $ref: '#/components/parameters/MembershipId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '204':
+          description: Anggota dilepas
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/invitations:
+    get:
+      tags: [Invitations]
+      operationId: listInvitations
+      responses:
+        '200':
+          description: Daftar undangan owner untuk organisasi kontraktor aktif
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InvitationSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Invitations]
+      operationId: createInvitation
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvitationRequest'
+      responses:
+        '201':
+          description: Undangan dibuat; inviteUrl dikembalikan untuk disalin/dikirim
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationCreatedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/invitations/{invitationId}:
+    delete:
+      tags: [Invitations]
+      operationId: revokeInvitation
+      parameters:
+        - name: invitationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '204':
+          description: Undangan dicabut
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/invitations/{token}/preview:
+    get:
+      tags: [Invitations]
+      operationId: previewInvitation
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 16
+      responses:
+        '200':
+          description: Metadata undangan yang aman ditampilkan ke publik
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationPreview'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/invitations/accept:
+    post:
+      tags: [Invitations]
+      operationId: acceptInvitation
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptInvitationRequest'
+      responses:
+        '200':
+          description: Undangan diterima; sesi owner dibuat/diaktifkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: situpay_session
+  parameters:
+    Origin:
+      name: Origin
+      in: header
+      required: true
+      description: Origin web yang terdaftar di WEB_ORIGINS (CSRF allowlist).
+      schema:
+        type: string
+        example: http://localhost:3000
+    XRequestedWith:
+      name: X-Requested-With
+      in: header
+      required: true
+      description: Wajib bernilai `situpay-web` untuk semua request mutasi.
+      schema:
+        type: string
+        enum: [situpay-web]
+    MembershipId:
+      name: membershipId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Validasi gagal
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: Sesi tidak ada/kedaluwarsa
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Forbidden:
+      description: Role tidak diizinkan atau CSRF ditolak
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: Tidak ditemukan atau resource tenant lain
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Conflict:
+      description: Konflik state atau invariant domain
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    RateLimited:
+      description: Terlalu banyak percobaan
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                oneOf:
+                  - type: string
+                  - type: object
+                    additionalProperties: true
+            requestId:
+              type: string
+    UserSummary:
+      type: object
+      required: [id, email, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+    OrganizationSummary:
+      type: object
+      required: [id, name, type, roles]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          type: string
+          enum: [CONTRACTOR, OWNER]
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrgRole'
+    OrgRole:
+      type: string
+      enum:
+        - CONTRACTOR_ADMIN
+        - QS_ENGINEER
+        - PROJECT_MANAGER
+        - FINANCE_AR
+        - OWNER_REVIEWER
+        - OWNER_VIEWER
+    MeResponse:
+      type: object
+      required: [user, organizations, activeOrganization]
+      properties:
+        user:
+          $ref: '#/components/schemas/UserSummary'
+        organizations:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrganizationSummary'
+        activeOrganization:
+          oneOf:
+            - $ref: '#/components/schemas/OrganizationSummary'
+            - type: 'null'
+    RegisterContractorRequest:
+      type: object
+      required: [orgName, name, email, password]
+      properties:
+        orgName:
+          type: string
+          minLength: 2
+          maxLength: 200
+        name:
+          type: string
+          minLength: 2
+          maxLength: 200
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+    SwitchOrgRequest:
+      type: object
+      required: [organizationId]
+      properties:
+        organizationId:
+          type: string
+          format: uuid
+    UpdateProfileRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 200
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          minLength: 1
+          maxLength: 128
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 128
+    OrganizationProfile:
+      type: object
+      required: [id, name, type, address, taxId, roles]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          type: string
+          enum: [CONTRACTOR, OWNER]
+        address:
+          type: [string, 'null']
+        taxId:
+          type: [string, 'null']
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrgRole'
+    UpdateOrganizationRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 200
+        address:
+          type: string
+          maxLength: 500
+        taxId:
+          type: string
+          maxLength: 64
+    OrganizationMember:
+      type: object
+      required: [id, user, roles, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user:
+          $ref: '#/components/schemas/UserSummary'
+        roles:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/OrgRole'
+        createdAt:
+          type: string
+          format: date-time
+    UpdateMemberRolesRequest:
+      type: object
+      required: [roles]
+      properties:
+        roles:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/OrgRole'
+    CreateInvitationRequest:
+      type: object
+      required: [email, projectId, role]
+      properties:
+        email:
+          type: string
+          format: email
+        projectId:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum: [OWNER_REVIEWER, OWNER_VIEWER]
+        ownerOrgId:
+          type: string
+          format: uuid
+        newOwnerOrgName:
+          type: string
+          minLength: 2
+          maxLength: 200
+    InvitationSummary:
+      type: object
+      required: [id, email, role, status, expiresAt, createdAt, project, ownerOrg]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [OWNER_REVIEWER, OWNER_VIEWER]
+        status:
+          type: string
+          enum: [PENDING, ACCEPTED, REVOKED, EXPIRED]
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        project:
+          type: object
+          required: [id, code, name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            code:
+              type: string
+            name:
+              type: string
+        ownerOrg:
+          type: object
+          required: [id, name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+    InvitationCreatedResponse:
+      type: object
+      required: [invitation, inviteUrl]
+      properties:
+        invitation:
+          $ref: '#/components/schemas/InvitationSummary'
+        inviteUrl:
+          type: string
+          format: uri
+    InvitationPreview:
+      type: object
+      required: [emailMasked, role, expiresAt, project, contractorOrg, ownerOrg]
+      properties:
+        emailMasked:
+          type: string
+        role:
+          type: string
+          enum: [OWNER_REVIEWER, OWNER_VIEWER]
+        expiresAt:
+          type: string
+          format: date-time
+        project:
+          type: object
+          required: [name, code]
+          properties:
+            name:
+              type: string
+            code:
+              type: string
+        contractorOrg:
+          type: object
+          required: [name]
+          properties:
+            name:
+              type: string
+        ownerOrg:
+          type: object
+          required: [name]
+          properties:
+            name:
+              type: string
+    AcceptInvitationRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 16
+          maxLength: 512
+        name:
+          type: string
+          minLength: 2
+          maxLength: 200
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+security:
+  - cookieAuth: []
