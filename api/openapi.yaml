@@ -651,6 +651,123 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/draft/sov-items:
+    get:
+      tags: [Contracts]
+      operationId: listDraftSovItems
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Daftar item SOV draft beserta total dan selisih terhadap nilai kontrak
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    post:
+      tags: [Contracts]
+      operationId: createDraftSovItem
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, description, measurementMode]
+              properties:
+                code:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                description:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+                category:
+                  type: string
+                  maxLength: 100
+                measurementMode:
+                  type: string
+                  enum: [QUANTITY, WEIGHT]
+                unit:
+                  type: string
+                  maxLength: 32
+                quantity:
+                  type: string
+                  description: Desimal maksimal 4 angka (wajib untuk QUANTITY)
+                unitRate:
+                  type: string
+                  description: Desimal maksimal 2 angka (wajib untuk QUANTITY)
+                amount:
+                  type: integer
+                  description: Rupiah; untuk WEIGHT wajib dan boleh negatif; untuk QUANTITY jika diisi harus sama dengan hasil hitung
+                sortOrder:
+                  type: integer
+                  minimum: 0
+      responses:
+        '201':
+          description: Item SOV dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/draft/sov-items/{itemId}:
+    patch:
+      tags: [Contracts]
+      operationId: updateDraftSovItem
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/ItemId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Item SOV diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Contracts]
+      operationId: deleteDraftSovItem
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/ItemId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '204':
+          description: Item SOV dihapus dari draft
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/v1/contracts/{contractId}/activate:
     post:
       tags: [Contracts]
@@ -819,6 +936,13 @@ components:
         maxLength: 128
     ProjectId:
       name: projectId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ItemId:
+      name: itemId
       in: path
       required: true
       schema:
