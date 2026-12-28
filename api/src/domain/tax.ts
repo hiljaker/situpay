@@ -1,6 +1,6 @@
 import { ApiError } from '../platform/http/api-error';
 import { roundDivHalfUp } from './money';
-import type { PphCategory } from './policy';
+import { PPH_CATEGORIES, type PphCategory } from './policy';
 
 export interface TaxRuleSet {
   id: string;
@@ -21,7 +21,7 @@ export type TaxRuleSetRates = Pick<TaxRuleSet, 'ppnRateBp' | 'ppnDppFactorNum' |
 
 /** Seed data contoh 2026 (wajib diverifikasi ke naskah resmi sebelum produksi, docs/04 §7). */
 export const TAX_RULE_SET_SEED_2026: Omit<TaxRuleSet, 'id'> = {
-  code: 'ID_2026',
+  code: 'ID_2026_V1',
   name: 'Indonesia 2026 — PPN 12% DPP 11/12, PPh PP 9/2022',
   effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
   effectiveTo: null,
@@ -34,9 +34,35 @@ export const TAX_RULE_SET_SEED_2026: Omit<TaxRuleSet, 'id'> = {
     NO_SBU: 400,
     INTEGRATED_SBU: 265,
   },
-  notes: 'Seed awal 2026; tarif adalah data, bukan hardcode di kebijakan kontrak.',
-  sourceUrl: null,
+  notes:
+    'Data contoh per 2026-12-28 (PMK 131/2024 untuk PPN; PP 9/2022 untuk PPh final jasa konstruksi). Bukan nasihat pajak; verifikasi ke naskah resmi sebelum produksi.',
+  sourceUrl: 'https://www.pajak.go.id',
 };
+
+export function taxRuleSetRangesOverlap(
+  a: Pick<TaxRuleSet, 'effectiveFrom' | 'effectiveTo'>,
+  b: Pick<TaxRuleSet, 'effectiveFrom' | 'effectiveTo'>,
+): boolean {
+  const aStartsBeforeBEnds = a.effectiveTo === null || b.effectiveFrom < a.effectiveTo;
+  const bStartsBeforeAEnds = b.effectiveTo === null || a.effectiveFrom < b.effectiveTo;
+  return aStartsBeforeBEnds && bStartsBeforeAEnds;
+}
+
+export function parsePphRates(raw: unknown): Record<PphCategory, number> | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const record = raw as Record<string, unknown>;
+  const result = {} as Record<PphCategory, number>;
+  for (const category of PPH_CATEGORIES) {
+    const rate = record[category];
+    if (typeof rate !== 'number' || !Number.isInteger(rate) || rate < 0 || rate > 10_000) {
+      return null;
+    }
+    result[category] = rate;
+  }
+  return result;
+}
 
 export function isTaxRuleSetEffectiveOn(ruleSet: TaxRuleSet, taxPointDate: Date): boolean {
   const time = taxPointDate.getTime();

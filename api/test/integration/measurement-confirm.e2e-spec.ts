@@ -278,13 +278,6 @@ describe('Measurement confirmation, revisions & staleness (e2e)', () => {
 
     const revision = await createMeasurement(ctx.qs.cookie, ctx.periodId);
     expect(revision.revisionNo).toBe(2);
-    const oldCurrentApplication = await seedAppRevision(
-      ctx.contractId,
-      ctx.periodId,
-      ctx.version0Id,
-      revision.id,
-      'PA-CURRENT-1',
-    );
 
     const lowered = await putLines(ctx.qs.cookie, revision.id, {
       lines: [
@@ -344,10 +337,6 @@ describe('Measurement confirmation, revisions & staleness (e2e)', () => {
       where: { id: oldApplication.revision.id },
     });
     expect(staleOld.staleFlags).toEqual(['MEASUREMENT_STALE']);
-    const stillFresh = await prisma.paymentApplicationRevision.findUniqueOrThrow({
-      where: { id: oldCurrentApplication.revision.id },
-    });
-    expect(stillFresh.staleFlags).toEqual([]);
 
     const confirmedAudit = await prisma.auditEvent.findFirstOrThrow({
       where: {

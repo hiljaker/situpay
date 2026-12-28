@@ -39,6 +39,19 @@ interface ContractResponse {
   status: string;
 }
 
+interface PaymentApplicationSummary {
+  id: string;
+  number: string;
+  status: string;
+  currentRevisionNo: number;
+  createdAt: string;
+  totals: {
+    claimedCumValue: number;
+    prevCertifiedCumValue: number;
+    claimedCurrentValue: number;
+  };
+}
+
 interface BillingPeriod {
   id: string;
   contractId: string;
@@ -105,6 +118,35 @@ export default function BillingPeriodDetailPage() {
     retry: false,
   });
 
+  const applicationsQuery = useQuery({
+    queryKey: ['payment-applications', contractId, periodId],
+    queryFn: () =>
+      apiFetch<PaymentApplicationSummary[]>(
+        `/api/v1/contracts/${contractId}/payment-applications?periodId=${periodId}`,
+      ),
+    enabled: meQuery.isSuccess && periodId.length > 0,
+    retry: false,
+  });
+
+  const createApplication = useMutation({
+    mutationFn: () =>
+      apiFetch<{ id: string }>(`/api/v1/periods/${periodId}/payment-applications`, {
+        method: 'POST',
+        body: {},
+      }),
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({
+        queryKey: ['payment-applications', contractId, periodId],
+      });
+      router.push(`/contracts/${contractId}/payment-applications/${created.id}`);
+    },
+    onError: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ['payment-applications', contractId, periodId],
+      });
+    },
+  });
+
   const createDraft = useMutation({
     mutationFn: (note: string) =>
       apiFetch<MeasurementView>(`/api/v1/periods/${periodId}/measurements`, {
@@ -166,6 +208,15 @@ export default function BillingPeriodDetailPage() {
   const canWrite = roles.includes('QS_ENGINEER') || roles.includes('PROJECT_MANAGER');
   const measurements = measurementsQuery.data ?? [];
   const draft = measurements.find((measurement) => measurement.status === 'DRAFT');
+  const applications = applicationsQuery.data ?? [];
+  const activeApplication = applications.find((application) =>
+    ['DRAFT', 'INTERNAL_REVIEW', 'CHANGES_REQUESTED', 'OWNER_REVIEW', 'CERTIFIED'].includes(
+      application.status,
+    ),
+  );
+  const hasConfirmedMeasurement = measurements.some(
+    (measurement) => measurement.status === 'CONFIRMED',
+  );
 
   return (
     <Box sx={{ maxWidth: 1040, mx: 'auto', px: 2, py: { xs: 4, md: 5 } }}>
@@ -314,6 +365,106 @@ export default function BillingPeriodDetailPage() {
                         <Button
                           component={Link}
                           href={`/contracts/${contractId}/periods/${periodId}/measurements/${measurement.id}`}
+                          size="small"
+                        >
+                          Buka
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          ) : null}
+        </Paper>
+
+        <Paper sx={{ p: 2.5 }}>
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={1.5}
+            sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' }, mb: 1.5 }}
+          >
+            <Box>
+              <Typography variant="h3" component="h2" sx={{ mb: 0.5 }}>
+                Pengajuan pembayaran
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Draft dibuat dari pengukuran CONFIRMED dan prefill klaim = earned. Satu pengajuan
+                aktif per periode.
+              </Typography>
+            </Box>
+            {canWrite &&
+            period.status === 'OPEN' &&
+            hasConfirmedMeasurement &&
+            !activeApplication ? (
+              <Button
+                variant="contained"
+                size="small"
+                onClick={() => createApplication.mutate()}
+                disabled={createApplication.isPending}
+              >
+                {createApplication.isPending ? 'Membuat draft…' : 'Buat draft pengajuan'}
+              </Button>
+            ) : null}
+            {activeApplication ? (
+              <Button
+                component={Link}
+                href={`/contracts/${contractId}/payment-applications/${activeApplication.id}`}
+                variant="outlined"
+                size="small"
+              >
+                Buka {activeApplication.number}
+              </Button>
+            ) : null}
+          </Stack>
+          {createApplication.isError ? (
+            <Alert severity="error" sx={{ mb: 1.5 }}>
+              {createApplication.error instanceof ApiClientError
+                ? createApplication.error.message
+                : 'Draft pengajuan tidak dapat dibuat.'}
+            </Alert>
+          ) : null}
+          {applicationsQuery.isError ? (
+            <Alert severity="error">
+              {applicationsQuery.error instanceof ApiClientError
+                ? applicationsQuery.error.message
+                : 'Daftar pengajuan tidak dapat dimuat.'}
+            </Alert>
+          ) : null}
+          {applicationsQuery.isSuccess && applications.length === 0 ? (
+            <Typography color="text.secondary">Belum ada pengajuan pada periode ini.</Typography>
+          ) : null}
+          {applications.length > 0 ? (
+            <TableContainer>
+              <Table size="small" aria-label="Pengajuan pembayaran periode">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Nomor</TableCell>
+                    <TableCell>Status</TableCell>
+                    <TableCell align="right">Revisi</TableCell>
+                    <TableCell align="right">Klaim kumulatif</TableCell>
+                    <TableCell align="right">Klaim periode</TableCell>
+                    <TableCell align="right">Aksi</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {applications.map((application) => (
+                    <TableRow key={application.id}>
+                      <TableCell sx={{ fontFamily: 'var(--font-mono)', fontSize: '0.8125rem' }}>
+                        {application.number}
+                      </TableCell>
+                      <TableCell>{application.status}</TableCell>
+                      <TableCell align="right">{application.currentRevisionNo}</TableCell>
+                      <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
+                        {formatRupiah(application.totals.claimedCumValue)}
+                      </TableCell>
+                      <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
+                        {formatRupiah(application.totals.claimedCurrentValue)}
+                      </TableCell>
+                      <TableCell align="right">
+                        <Button
+                          component={Link}
+                          href={`/contracts/${contractId}/payment-applications/${application.id}`}
                           size="small"
                         >
                           Buka

@@ -14,6 +14,7 @@ const navByVariant: Record<ShellVariant, { href: string; label: string }[]> = {
     { href: '/approvals', label: 'Approval' },
     { href: '/settings/users', label: 'Pengguna' },
     { href: '/settings/policy-presets', label: 'Preset Kebijakan' },
+    { href: '/settings/tax-rule-sets', label: 'Pajak' },
   ],
   owner: [
     { href: '/portal', label: 'Proyek' },

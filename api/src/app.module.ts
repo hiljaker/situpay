@@ -16,6 +16,7 @@ import { InvitationsModule } from './modules/invitations/invitations.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
 import { PolicyPresetsModule } from './modules/policy-presets/policy-presets.module';
+import { TaxModule } from './modules/tax/tax.module';
 import { ProjectsModule } from './modules/projects/projects.module';
 
 @Module({
@@ -38,6 +39,7 @@ import { ProjectsModule } from './modules/projects/projects.module';
     ContractsModule,
     BillingModule,
     PolicyPresetsModule,
+    TaxModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: CsrfGuard }],
