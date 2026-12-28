@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -27,142 +27,24 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
+import { useMeasurement } from '@/api/hooks/use-measurements';
+import {
+  useCancelPaymentApplication,
+  useCreateApplicationRevision,
+  usePaymentApplication,
+  usePaymentApplicationPreview,
+  usePaymentApplicationRevisions,
+  useSubmitPaymentApplication,
+  useUpdatePaymentApplicationDraft,
+  type ApplicationAdjustmentInput,
+  type ApplicationDraftLineInput,
+} from '@/api/hooks/use-payment-applications';
+import { ApiClientError } from '@/lib/api';
 import { describeApiDetails as describeDetails } from '@/lib/api-details';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
-import type { MeasurementView } from '@/lib/measurements';
 import { bpToPercentInput, percentInputToBp } from '@/lib/policy';
 
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
 type AdjustmentCategory = 'CORRECTION' | 'PENALTY' | 'OTHER';
-
-interface ApplicationLine {
-  id: string;
-  sovItemId: string;
-  code: string;
-  description: string;
-  measurementMode: 'QUANTITY' | 'WEIGHT';
-  unit: string | null;
-  quantity: string | null;
-  unitRate: string | null;
-  itemAmount: number;
-  claimedCumQty: string | null;
-  claimedCumBp: number | null;
-  claimedCumValue: number;
-  prevCertifiedCumQty: string | null;
-  prevCertifiedCumBp: number | null;
-  prevCertifiedCumValue: number;
-}
-
-interface ApplicationAdjustment {
-  id: string;
-  category: AdjustmentCategory;
-  description: string;
-  amount: number;
-  affectsInvoiceDpp: boolean;
-  referenceCertificateId: string | null;
-  metadata: unknown;
-  sortOrder: number;
-}
-
-interface PaymentApplication {
-  id: string;
-  contractId: string;
-  periodId: string;
-  periodLabel: string;
-  number: string;
-  status: string;
-  currentRevisionId: string | null;
-  currentRevisionNo: number;
-  createdAt: string;
-  updatedAt: string;
-  submittedAt: string | null;
-  certifiedAt: string | null;
-  ownerDecision: string | null;
-  ownerDecisionComment: string | null;
-  ownerDecidedAt: string | null;
-  ownerDecidedByUserId: string | null;
-  certifiedByUserId: string | null;
-  certifiedLines:
-    | {
-        sovItemId: string;
-        certifiedCumQty: string | null;
-        certifiedCumBp: number | null;
-        certifiedCumValue: number;
-        note: string | null;
-      }[]
-    | null;
-  certificate: {
-    id: string;
-    certificateNo: string;
-    invoiceNo: string | null;
-    issueDate: string;
-    dueDate: string | null;
-    netPayable: number;
-  } | null;
-  currentRevision: {
-    id: string;
-    revisionNo: number;
-    contractVersionNo: number;
-    measurementId: string;
-    measurementRevisionNo: number;
-    changeReason: string | null;
-    staleFlags: string[];
-    isStale: boolean;
-    lines: ApplicationLine[];
-    adjustments: ApplicationAdjustment[];
-  } | null;
-  totals: {
-    claimedCumValue: number;
-    prevCertifiedCumValue: number;
-    claimedCurrentValue: number;
-  };
-  latestDecision: {
-    status: string;
-    comment: string | null;
-    decidedAt: string | null;
-  } | null;
-}
-
-interface ApplicationRevisionDetail {
-  id: string;
-  revisionNo: number;
-  contractVersionNo: number;
-  measurementRevisionNo: number;
-  changeReason: string | null;
-  staleFlags: string[];
-  createdAt: string;
-  lines: ApplicationLine[];
-  adjustments: ApplicationAdjustment[];
-}
-
-interface ApplicationPreview {
-  applicationId: string;
-  revisionNo: number;
-  isEstimate: boolean;
-  estimateLabel: string;
-  taxPointDate: string;
-  taxRuleSet: { code: string; ppnRateBp: number; ppnDppFactorNum: number; ppnDppFactorDen: number };
-  staleFlags: string[];
-  currentWorkValue: number;
-  advanceRecovery: number;
-  retentionWithheld: number;
-  retentionCapAmount: number;
-  remainingRetentionCap: number;
-  adjustmentsInDpp: number;
-  adjustmentsPostTax: number;
-  invoiceDpp: number;
-  ppnBase: number;
-  ppnAmount: number;
-  ppnChargedToOwner: number;
-  pphAmount: number;
-  pphDeducted: number;
-  netPayable: number;
-}
 
 interface LineInput {
   claimedQty: string;
@@ -211,7 +93,6 @@ export default function PaymentApplicationPage() {
   const applicationId = Array.isArray(params.applicationId)
     ? (params.applicationId[0] ?? '')
     : params.applicationId;
-  const queryClient = useQueryClient();
 
   const [lineInputs, setLineInputs] = useState<Record<string, LineInput>>({});
   const [adjustments, setAdjustments] = useState<AdjustmentForm[]>([]);
@@ -222,17 +103,8 @@ export default function PaymentApplicationPage() {
   const [revisionDialog, setRevisionDialog] = useState<{ reason: string } | null>(null);
   const [revisionError, setRevisionError] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const appQuery = useQuery({
-    queryKey: ['payment-application', applicationId],
-    queryFn: () => apiFetch<PaymentApplication>(`/api/v1/payment-applications/${applicationId}`),
-    enabled: meQuery.isSuccess && applicationId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const appQuery = usePaymentApplication(applicationId, { enabled: meQuery.isSuccess });
 
   const application = appQuery.data;
   useEffect(() => {
@@ -267,96 +139,23 @@ export default function PaymentApplicationPage() {
   const canWriteRole = roles.includes('QS_ENGINEER') || roles.includes('PROJECT_MANAGER');
 
   const measurementId = application?.currentRevision?.measurementId;
-  const measurementQuery = useQuery({
-    queryKey: ['measurement', measurementId],
-    queryFn: () => apiFetch<MeasurementView>(`/api/v1/measurements/${measurementId}`),
+  const measurementQuery = useMeasurement(measurementId ?? '', {
     enabled: meQuery.isSuccess && measurementId !== undefined,
-    retry: false,
   });
-  const previewQuery = useQuery({
-    queryKey: ['payment-application-preview', applicationId, application?.updatedAt],
-    queryFn: () =>
-      apiFetch<ApplicationPreview>(`/api/v1/payment-applications/${applicationId}/preview`),
+  const previewQuery = usePaymentApplicationPreview(applicationId, application?.updatedAt, {
     enabled: meQuery.isSuccess && canWriteRole && application !== undefined,
-    retry: false,
   });
 
-  const revisionsQuery = useQuery({
-    queryKey: ['payment-application-revisions', applicationId],
-    queryFn: () =>
-      apiFetch<ApplicationRevisionDetail[]>(
-        `/api/v1/payment-applications/${applicationId}/revisions`,
-      ),
-    enabled: meQuery.isSuccess && applicationId.length > 0,
-    retry: false,
+  const revisionsQuery = usePaymentApplicationRevisions(applicationId, {
+    enabled: meQuery.isSuccess,
   });
 
-  const saveMutation = useMutation({
-    mutationFn: () => {
-      if (!application || !application.currentRevision) {
-        throw new ApiClientError(400, 'VALIDATION_ERROR', 'Pengajuan belum dimuat.');
-      }
-      const errors: string[] = [];
-      const lines: Record<string, unknown>[] = [];
-      for (const line of application.currentRevision.lines) {
-        const input = lineInputs[line.sovItemId] ?? { claimedQty: '0', claimedPercent: '0' };
-        if (line.measurementMode === 'QUANTITY') {
-          if (!/^\d{1,14}(\.\d{1,4})?$/.test(input.claimedQty.trim())) {
-            errors.push(
-              `Baris ${line.code}: klaim kumulatif harus desimal positif maks. 4 desimal`,
-            );
-          }
-          lines.push({ sovItemId: line.sovItemId, claimedCumQty: input.claimedQty.trim() });
-        } else {
-          const bp = percentInputToBp(input.claimedPercent);
-          if (bp === null || bp < 0 || bp > 10_000) {
-            errors.push(`Baris ${line.code}: klaim kumulatif harus 0–100% (maks. 2 desimal)`);
-          } else {
-            lines.push({ sovItemId: line.sovItemId, claimedCumBp: bp });
-          }
-        }
-      }
-      const adjustmentPayload: Record<string, unknown>[] = [];
-      adjustments.forEach((adjustment, index) => {
-        const amountText = adjustment.amount.trim();
-        if (!/^-?\d+$/.test(amountText) || !Number.isSafeInteger(Number(amountText))) {
-          errors.push(`Adjustment ${index + 1}: amount harus bilangan bulat rupiah`);
-        }
-        const payload: Record<string, unknown> = {
-          category: adjustment.category,
-          description: adjustment.description.trim(),
-          amount: Number(amountText),
-          affectsInvoiceDpp: adjustment.affectsInvoiceDpp,
-        };
-        if (adjustment.referenceCertificateId.trim().length > 0) {
-          payload.referenceCertificateId = adjustment.referenceCertificateId.trim();
-        }
-        adjustmentPayload.push(payload);
-      });
-      if (errors.length > 0) {
-        setFormErrors(errors);
-        setApiError(null);
-        setSuccessMessage(null);
-        throw new ApiClientError(400, 'LINE_VALIDATION', errors[0] ?? 'Data draft tidak valid.');
-      }
-      setFormErrors([]);
-      return apiFetch<PaymentApplication>(`/api/v1/payment-applications/${applicationId}/draft`, {
-        method: 'PUT',
-        body: { lines, adjustments: adjustmentPayload },
-      });
-    },
-    onSuccess: async (saved) => {
+  const saveMutation = useUpdatePaymentApplicationDraft(applicationId, {
+    onSuccess: (saved) => {
       setApiError(null);
       setSuccessMessage(
         `Draft pengajuan tersimpan (klaim kumulatif ${formatRupiah(saved.totals.claimedCumValue)}).`,
       );
-      queryClient.setQueryData(['payment-application', applicationId], saved);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['payment-application', applicationId] }),
-        queryClient.invalidateQueries({
-          queryKey: ['payment-application-preview', applicationId],
-        }),
-      ]);
     },
     onError: (error) => {
       if (error instanceof ApiClientError && error.code === 'LINE_VALIDATION') {
@@ -371,28 +170,62 @@ export default function PaymentApplicationPage() {
     },
   });
 
-  const submitMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<{ id: string; revisionNo: number }>(
-        `/api/v1/payment-applications/${applicationId}/submit`,
-        {
-          method: 'POST',
-          headers: { 'Idempotency-Key': createIdempotencyKey('submit-pa') },
-          body: {},
-        },
-      ),
-    onSuccess: async (approval) => {
+  function handleSaveDraft() {
+    if (!application || !application.currentRevision) {
+      return;
+    }
+    const errors: string[] = [];
+    const lines: ApplicationDraftLineInput[] = [];
+    for (const line of application.currentRevision.lines) {
+      const input = lineInputs[line.sovItemId] ?? { claimedQty: '0', claimedPercent: '0' };
+      if (line.measurementMode === 'QUANTITY') {
+        if (!/^\d{1,14}(\.\d{1,4})?$/.test(input.claimedQty.trim())) {
+          errors.push(`Baris ${line.code}: klaim kumulatif harus desimal positif maks. 4 desimal`);
+        }
+        lines.push({ sovItemId: line.sovItemId, claimedCumQty: input.claimedQty.trim() });
+      } else {
+        const bp = percentInputToBp(input.claimedPercent);
+        if (bp === null || bp < 0 || bp > 10_000) {
+          errors.push(`Baris ${line.code}: klaim kumulatif harus 0–100% (maks. 2 desimal)`);
+        } else {
+          lines.push({ sovItemId: line.sovItemId, claimedCumBp: bp });
+        }
+      }
+    }
+    const adjustmentPayload: ApplicationAdjustmentInput[] = [];
+    adjustments.forEach((adjustment, index) => {
+      const amountText = adjustment.amount.trim();
+      if (!/^-?\d+$/.test(amountText) || !Number.isSafeInteger(Number(amountText))) {
+        errors.push(`Adjustment ${index + 1}: amount harus bilangan bulat rupiah`);
+      }
+      const payload: ApplicationAdjustmentInput = {
+        category: adjustment.category,
+        description: adjustment.description.trim(),
+        amount: Number(amountText),
+        affectsInvoiceDpp: adjustment.affectsInvoiceDpp,
+      };
+      if (adjustment.referenceCertificateId.trim().length > 0) {
+        payload.referenceCertificateId = adjustment.referenceCertificateId.trim();
+      }
+      adjustmentPayload.push(payload);
+    });
+    if (errors.length > 0) {
+      setFormErrors(errors);
+      setApiError(null);
+      setSuccessMessage(null);
+      return;
+    }
+    setFormErrors([]);
+    saveMutation.mutate({ lines, adjustments: adjustmentPayload });
+  }
+
+  const submitMutation = useSubmitPaymentApplication(applicationId, contractId, {
+    onSuccess: (approval) => {
       setApiError(null);
       setFormErrors([]);
       setSuccessMessage(
         `Pengajuan disubmit ke approval internal (siklus ${approval.revisionNo}). Pantau di menu Approval.`,
       );
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['payment-application', applicationId] }),
-        queryClient.invalidateQueries({ queryKey: ['payment-applications', contractId] }),
-        queryClient.invalidateQueries({ queryKey: ['payment-application-preview', applicationId] }),
-        queryClient.invalidateQueries({ queryKey: ['approvals', 'pending'] }),
-      ]);
     },
     onError: (error) => {
       setSuccessMessage(null);
@@ -404,22 +237,14 @@ export default function PaymentApplicationPage() {
     },
   });
 
-  const revisionMutation = useMutation({
-    mutationFn: (reason: string) =>
-      apiFetch<PaymentApplication>(`/api/v1/payment-applications/${applicationId}/revisions`, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': createIdempotencyKey('revision-pa') },
-        body: { reason },
-      }),
-    onSuccess: async (revised) => {
+  const revisionMutation = useCreateApplicationRevision(applicationId, {
+    onSuccess: (revised) => {
       setRevisionDialog(null);
       setRevisionError(null);
       setApiError(null);
       setSuccessMessage(
         `Revisi ${revised.currentRevisionNo} dibuat sebagai DRAFT; revisi lama tetap tersimpan.`,
       );
-      queryClient.setQueryData(['payment-application', applicationId], revised);
-      await queryClient.invalidateQueries({ queryKey: ['payment-application', applicationId] });
     },
     onError: (error) => {
       setRevisionError(
@@ -428,23 +253,11 @@ export default function PaymentApplicationPage() {
     },
   });
 
-  const cancelMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<PaymentApplication>(`/api/v1/payment-applications/${applicationId}/cancel`, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': createIdempotencyKey('cancel-pa') },
-        body: {},
-      }),
-    onSuccess: async (cancelled) => {
+  const cancelMutation = useCancelPaymentApplication(applicationId, contractId, {
+    onSuccess: (cancelled) => {
       setApiError(null);
       setFormErrors([]);
       setSuccessMessage(`Pengajuan ${cancelled.number} dibatalkan.`);
-      queryClient.setQueryData(['payment-application', applicationId], cancelled);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['payment-application', applicationId] }),
-        queryClient.invalidateQueries({ queryKey: ['payment-applications', contractId] }),
-        queryClient.invalidateQueries({ queryKey: ['approvals', 'pending'] }),
-      ]);
     },
     onError: (error) => {
       setSuccessMessage(null);
@@ -951,7 +764,7 @@ export default function PaymentApplicationPage() {
                 setFormErrors([]);
                 setApiError(null);
                 setSuccessMessage(null);
-                saveMutation.mutate();
+                handleSaveDraft();
               }}
               disabled={saveMutation.isPending}
             >

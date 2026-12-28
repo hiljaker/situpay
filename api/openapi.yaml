@@ -1461,6 +1461,444 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/dashboard:
+    get:
+      tags: [Reports]
+      operationId: getDashboard
+      description: Dashboard exception-first kontraktor — antrean approval sesuai role, pengajuan draft belum selesai, pengajuan stale, sertifikat overdue, retensi siap dilepas (event PHO/FHO CONFIRMED tanpa sertifikat release), dan event PHO/FHO yang menunggu konfirmasi owner. Hanya data organisasi kontraktor aktif.
+      responses:
+        '200':
+          description: Ringkasan dashboard
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/contracts/{contractId}/receivables:
+    get:
+      tags: [Billing]
+      operationId: getReceivables
+      description: Register piutang kontrak per sertifikat (PROGRESS & RETENTION_RELEASE) sampai tanggal as-of. Outstanding = net payable − alokasi aktif (pembayaran ACTIVE, allocated_at ≤ as-of). format=csv hanya untuk Contractor Admin/Finance AR dengan kolom certificateNo,invoiceNo,kind,releaseMilestone,issueDate,dueDate,netPayable,paidAmount,outstanding,paymentStatus,daysOverdue,agingBucket.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/AsOfQuery'
+        - $ref: '#/components/parameters/FormatQuery'
+      responses:
+        '200':
+          description: Register piutang (JSON) atau CSV
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceivablesView'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/ar-aging:
+    get:
+      tags: [Billing]
+      operationId: getArAging
+      description: Laporan aging piutang per tanggal as-of (bucket CURRENT, D1_30, D31_60, D61_90, D90_PLUS) untuk sertifikat dengan outstanding > 0, mencakup PROGRESS & RETENTION_RELEASE. Owner hanya menerima ringkasan (scope summary, certificates kosong) dalam JSON. format=csv hanya untuk Contractor Admin/Finance AR dengan kolom certificateNo,invoiceNo,kind,releaseMilestone,issueDate,dueDate,netPayable,paidAmount,outstanding,daysOverdue,agingBucket.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/AsOfQuery'
+        - $ref: '#/components/parameters/FormatQuery'
+      responses:
+        '200':
+          description: Aging (JSON) atau CSV
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArAgingView'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/payments:
+    get:
+      tags: [Billing]
+      operationId: listPayments
+      description: Daftar pembayaran kontrak beserta alokasi, unallocated credit, dan status (kontraktor)
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Daftar pembayaran
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PaymentView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Billing]
+      operationId: createPayment
+      description: Mencatat pembayaran owner yang diterima kontraktor (Finance AR). Idempotent; status ACTIVE; belum mengalokasikan ke sertifikat.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, paidAt, reference, method]
+              properties:
+                amount:
+                  type: integer
+                  minimum: 1
+                paidAt:
+                  type: string
+                  format: date
+                reference:
+                  type: string
+                  maxLength: 100
+                method:
+                  type: string
+                  enum: [BANK_TRANSFER, CHEQUE, CASH, OTHER]
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        '201':
+          description: Pembayaran tercatat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: CONTRACT_STATE_CONFLICT atau IDEMPOTENCY_KEY_REUSED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/payments/{paymentId}:
+    get:
+      tags: [Billing]
+      operationId: getPayment
+      description: Detail pembayaran beserta alokasi (kontraktor)
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '200':
+          description: Detail pembayaran
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/payments/{paymentId}/allocations:
+    post:
+      tags: [Billing]
+      operationId: allocatePayment
+      description: Mengalokasikan pembayaran ke satu atau banyak sertifikat secara parsial (Finance AR). Total alokasi aktif tidak boleh melebihi sisa pembayaran maupun outstanding sertifikat. Row lock pada pembayaran dan sertifikat.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allocations]
+              properties:
+                allocations:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [certificateId, amount]
+                    properties:
+                      certificateId:
+                        type: string
+                        format: uuid
+                      amount:
+                        type: integer
+                        minimum: 1
+      responses:
+        '201':
+          description: Alokasi tersimpan; respons pembayaran terbaru dengan alokasi dan unallocated credit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: OVER_ALLOCATION atau PAYMENT_VOID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/payments/{paymentId}/void:
+    post:
+      tags: [Billing]
+      operationId: voidPayment
+      description: Menandai pembayaran VOID (Finance AR). Hanya boleh bila tidak ada alokasi aktif; pembayaran tidak dihapus.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Pembayaran VOID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: PAYMENT_HAS_ALLOCATIONS atau PAYMENT_ALREADY_VOID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/payment-allocations/{allocationId}/reverse:
+    post:
+      tags: [Billing]
+      operationId: reversePaymentAllocation
+      description: Membuat baris REVERSE baru untuk alokasi ALLOCATE (reversal penuh, alasan wajib). Tidak menghapus alokasi asal; satu alokasi hanya dapat di-reverse sekali.
+      parameters:
+        - $ref: '#/components/parameters/AllocationId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200':
+          description: Reversal tersimpan; respons pembayaran terbaru
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: ALLOCATION_ALREADY_REVERSED, ALLOCATION_NOT_REVERSIBLE, atau PAYMENT_VOID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/contracts/{contractId}/retention-ledger:
+    get:
+      tags: [Billing]
+      operationId: getRetentionLedger
+      description: Ledger retensi kontrak — entri WITHHELD/RELEASED berurutan dengan saldo berjalan, total ditahan/dilepas, saldo, cap kumulatif (high-water mark), dan tautan sertifikat (kontraktor)
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Ledger retensi kontrak
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetentionLedgerView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/retention-releases:
+    post:
+      tags: [Billing]
+      operationId: issueRetentionRelease
+      description: Menerbitkan sertifikat pelepasan retensi (PHO/FHO) untuk Finance AR. Mensyaratkan event milestone CONFIRMED, belum ada release untuk milestone tsb, dan release_amount > 0. Atomik dengan entri ledger RELEASED, nomor PC/INV, pajak sesuai policy, dan audit.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [milestone]
+              properties:
+                milestone:
+                  type: string
+                  enum: [PHO, FHO]
+      responses:
+        '201':
+          description: Sertifikat pelepasan retensi diterbitkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificateView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: RELEASE_NOT_ELIGIBLE, RELEASE_ALREADY_ISSUED, NOTHING_TO_RELEASE, NET_PAYABLE_ZERO, atau CONTRACT_STATE_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/contracts/{contractId}/handover-events:
+    get:
+      tags: [Billing]
+      operationId: listHandoverEvents
+      description: Daftar event PHO/FHO kontrak (kontraktor; owner dengan akses proyek)
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Daftar event PHO/FHO
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HandoverEventView'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Billing]
+      operationId: createHandoverEvent
+      description: Mencatat event PHO/FHO (PM atau Finance) sebagai PENDING_OWNER. Satu event non-REJECTED per jenis; FHO wajib setelah PHO dan tanggal FHO >= tanggal PHO.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, eventDate]
+              properties:
+                kind:
+                  type: string
+                  enum: [PHO, FHO]
+                eventDate:
+                  type: string
+                  format: date
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        '201':
+          description: Event tercatat dengan status PENDING_OWNER
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverEventView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: CONTRACT_STATE_CONFLICT, HANDOVER_SEQUENCE_INVALID, HANDOVER_PENDING_EXISTS, atau HANDOVER_ALREADY_CONFIRMED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/handover-events/{eventId}/owner-decision:
+    post:
+      tags: [Billing]
+      operationId: decideHandoverEventByOwner
+      description: Owner Reviewer mengonfirmasi atau menolak event PHO/FHO. REJECT wajib komentar. FHO hanya dapat dikonfirmasi setelah PHO CONFIRMED.
+      parameters:
+        - $ref: '#/components/parameters/HandoverEventId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [APPROVE, REJECT]
+                comment:
+                  type: string
+                  maxLength: 2000
+                  description: Wajib untuk REJECT
+      responses:
+        '200':
+          description: Event CONFIRMED atau REJECTED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverEventView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: HANDOVER_SEQUENCE_INVALID, HANDOVER_ALREADY_CONFIRMED, atau HANDOVER_STATE_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/contracts/{contractId}/advance-ledger:
     get:
       tags: [Billing]
@@ -1535,27 +1973,79 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/billing-summary:
+    get:
+      tags: [Billing]
+      operationId: getBillingSummary
+      description: Ringkasan proyek sampai tanggal as-of — earned vs certified vs claimed vs paid, DP tersisa, retensi ditahan, AR outstanding, underbilling total, serta item underbilling untuk kontraktor. Owner hanya menerima ringkasan (scope summary, items kosong, latestApplication null). format=csv hanya untuk peran kontraktor dengan kolom asOf,contractNumber,contractVersionNo,contractSum,earnedCum,certifiedCum,claimedCum,paidCum,retentionHeld,advanceAmount,advanceRecovered,dpRemaining,arOutstanding,unbilledWorkTotal,unbilledDeductionTotal,netUnbilled,overbillingTotal.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/AsOfQuery'
+        - $ref: '#/components/parameters/FormatQuery'
+      responses:
+        '200':
+          description: Ringkasan billing (JSON) atau CSV ringkasan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingSummaryView'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/reports/summary:
+    get:
+      tags: [Billing]
+      operationId: getBillingSummaryReport
+      description: Laporan ringkasan proyek untuk peran kontraktor (JSON/CSV). Kolom CSV sama dengan billing-summary.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/AsOfQuery'
+        - $ref: '#/components/parameters/FormatQuery'
+      responses:
+        '200':
+          description: Ringkasan billing (JSON) atau CSV ringkasan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingSummaryView'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/contracts/{contractId}/reports/underbilling:
     get:
       tags: [Billing]
       operationId: getUnderbillingReport
+      description: Laporan underbilling per item. format=csv menghasilkan kolom code,description,measurementMode,unit,itemAmount,earnedProgress,certifiedProgress,progressGap,claimedProgress,earnedCumValue,certifiedCumValue,claimedCumValue,unbilledValueSigned,underbilling,unbilledDeduction,overbillingValue,overbillingProgress.
       parameters:
         - $ref: '#/components/parameters/ContractId'
-        - name: asOf
-          in: query
-          required: false
-          schema:
-            type: string
-            pattern: '^\d{4}-\d{2}-\d{2}$'
+        - $ref: '#/components/parameters/AsOfQuery'
+        - $ref: '#/components/parameters/FormatQuery'
       responses:
         '200':
-          description: Laporan underbilling per item dan total (unbilled work, deduction, net)
+          description: Laporan underbilling per item dan total (unbilled work, deduction, net) dalam JSON atau CSV
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/UnderbillingReportView'
+            text/csv:
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/contracts/{contractId}/periods:
@@ -2216,6 +2706,36 @@ paths:
                 additionalProperties: true
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/close:
+    post:
+      tags: [Contracts]
+      operationId: closeContract
+      description: Menutup kontrak ACTIVE → CLOSED (Contractor Admin, idempotent). Prasyarat CT-19 — event FHO CONFIRMED, semua periode CLOSED, tidak ada pengajuan pembayaran berjalan, saldo retensi 0. Gagal → 409 CONTRACT_CLOSE_BLOCKED dengan daftar penghambat. Setelah CLOSED, periode/pengajuan baru ditolak; piutang tetap dapat dibaca.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Kontrak berstatus CLOSED
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: CONTRACT_CLOSE_BLOCKED (details berisi daftar penghambat) atau CONTRACT_STATE_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/contracts/{contractId}/versions:
     get:
       tags: [Contracts]
@@ -2457,6 +2977,43 @@ components:
       schema:
         type: string
         format: uuid
+    HandoverEventId:
+      name: eventId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PaymentId:
+      name: paymentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AllocationId:
+      name: allocationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AsOfQuery:
+      name: asOf
+      in: query
+      required: false
+      description: Tanggal as-of YYYY-MM-DD (default hari ini GMT+7)
+      schema:
+        type: string
+        format: date
+    FormatQuery:
+      name: format
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [json, csv]
+        default: json
     MembershipId:
       name: membershipId
       in: path
@@ -3842,6 +4399,389 @@ components:
           items:
             type: object
             additionalProperties: true
+    DashboardView:
+      type: object
+      required:
+        [
+          asOf,
+          organizationId,
+          counts,
+          pendingApprovals,
+          staleApplications,
+          overdueCertificates,
+          retentionReady,
+          pendingHandoverEvents,
+          draftApplications,
+        ]
+      properties:
+        asOf:
+          type: string
+          format: date
+        organizationId:
+          type: string
+          format: uuid
+        counts:
+          type: object
+          additionalProperties: true
+        pendingApprovals:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        staleApplications:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        overdueCertificates:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        retentionReady:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        pendingHandoverEvents:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        draftApplications:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    BillingSummaryView:
+      type: object
+      required:
+        [
+          contractId,
+          contractNumber,
+          asOf,
+          scope,
+          contractVersionNo,
+          contractSum,
+          totals,
+          latestMeasurement,
+          latestCertificate,
+          latestApplication,
+          items,
+        ]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        contractNumber:
+          type: string
+        asOf:
+          type: string
+          format: date
+        scope:
+          type: string
+          enum: [full, summary]
+        contractVersionNo:
+          type: integer
+        contractSum:
+          type: integer
+        totals:
+          type: object
+          additionalProperties: true
+        latestMeasurement:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        latestCertificate:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        latestApplication:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    ReceivableItemView:
+      type: object
+      required:
+        [
+          certificateId,
+          certificateNo,
+          kind,
+          issueDate,
+          dueDate,
+          netPayable,
+          paidAmount,
+          outstanding,
+          paymentStatus,
+          daysOverdue,
+          agingBucket,
+        ]
+      properties:
+        certificateId:
+          type: string
+          format: uuid
+        certificateNo:
+          type: string
+        invoiceNo:
+          type: [string, 'null']
+        kind:
+          type: string
+          enum: [PROGRESS, RETENTION_RELEASE]
+        releaseMilestone:
+          type: [string, 'null']
+          enum: [PHO, FHO, null]
+        issueDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+        netPayable:
+          type: integer
+        paidAmount:
+          type: integer
+        outstanding:
+          type: integer
+        paymentStatus:
+          type: string
+          enum: [UNPAID, PARTIALLY_PAID, PAID]
+        daysOverdue:
+          type: integer
+        agingBucket:
+          type: string
+          enum: [CURRENT, D1_30, D31_60, D61_90, D90_PLUS]
+    ReceivablesView:
+      type: object
+      required: [contractId, contractNumber, asOf, currency, totals, items]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        contractNumber:
+          type: string
+        asOf:
+          type: string
+          format: date
+        currency:
+          type: string
+          enum: [IDR]
+        totals:
+          type: object
+          additionalProperties: true
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceivableItemView'
+    ArAgingView:
+      type: object
+      required: [contractId, contractNumber, asOf, currency, scope, totals, buckets, certificates]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        contractNumber:
+          type: string
+        asOf:
+          type: string
+          format: date
+        currency:
+          type: string
+          enum: [IDR]
+        scope:
+          type: string
+          enum: [full, summary]
+        totals:
+          type: object
+          additionalProperties: true
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [bucket, count, amount]
+            properties:
+              bucket:
+                type: string
+                enum: [CURRENT, D1_30, D31_60, D61_90, D90_PLUS]
+              count:
+                type: integer
+              amount:
+                type: integer
+        certificates:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceivableItemView'
+    PaymentView:
+      type: object
+      required:
+        [
+          id,
+          contractId,
+          amount,
+          paidAt,
+          reference,
+          method,
+          status,
+          createdAt,
+          allocatedAmount,
+          unallocatedCredit,
+          allocations,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        amount:
+          type: integer
+        paidAt:
+          type: string
+          format: date
+        reference:
+          type: string
+        method:
+          type: string
+          enum: [BANK_TRANSFER, CHEQUE, CASH, OTHER]
+        note:
+          type: [string, 'null']
+        status:
+          type: string
+          enum: [ACTIVE, VOID]
+        recordedByUserId:
+          type: [string, 'null']
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        allocatedAmount:
+          type: integer
+        unallocatedCredit:
+          type: integer
+        allocations:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    RetentionLedgerView:
+      type: object
+      required:
+        [
+          contractId,
+          retentionRateBp,
+          capPercentBp,
+          capBasisContractSum,
+          capAmount,
+          withheldTotal,
+          releasedTotal,
+          heldBalance,
+          remainingCap,
+          entryCount,
+          entries,
+        ]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        retentionRateBp:
+          type: integer
+        capPercentBp:
+          type: integer
+        capBasisContractSum:
+          type: integer
+        capAmount:
+          type: integer
+        withheldTotal:
+          type: integer
+        releasedTotal:
+          type: integer
+        heldBalance:
+          type: integer
+        remainingCap:
+          type: integer
+        entryCount:
+          type: integer
+        entries:
+          type: array
+          items:
+            type: object
+            required: [id, entryType, amount, occurredAt, runningBalance]
+            properties:
+              id:
+                type: string
+                format: uuid
+              entryType:
+                type: string
+                enum: [WITHHELD, RELEASED]
+              amount:
+                type: integer
+              occurredAt:
+                type: string
+                format: date-time
+              certificateId:
+                type: [string, 'null']
+                format: uuid
+              certificateNo:
+                type: [string, 'null']
+              invoiceNo:
+                type: [string, 'null']
+              certificateKind:
+                type: [string, 'null']
+                enum: [PROGRESS, RETENTION_RELEASE, null]
+              certificateIssueDate:
+                type: [string, 'null']
+                format: date
+              releaseMilestone:
+                type: [string, 'null']
+                enum: [PHO, FHO, null]
+              runningBalance:
+                type: integer
+              createdByUserId:
+                type: [string, 'null']
+                format: uuid
+    HandoverEventView:
+      type: object
+      required: [id, contractId, kind, eventDate, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [PHO, FHO]
+        eventDate:
+          type: string
+          format: date
+        note:
+          type: [string, 'null']
+        status:
+          type: string
+          enum: [PENDING_OWNER, CONFIRMED, REJECTED]
+        createdByUserId:
+          type: [string, 'null']
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        confirmedByUserId:
+          type: [string, 'null']
+          format: uuid
+        confirmedAt:
+          type: [string, 'null']
+          format: date-time
+        rejectionComment:
+          type: [string, 'null']
     AdvanceLedgerView:
       type: object
       required: [contractId, advanceAmount, advanceRecovered, balance, entryCount, entries]
@@ -3935,6 +4875,11 @@ components:
         kind:
           type: string
           enum: [PROGRESS, RETENTION_RELEASE]
+        releaseMilestone:
+          type: [string, 'null']
+          enum: [PHO, FHO, null]
+        releaseAmount:
+          type: [integer, 'null']
         issueDate:
           type: string
           format: date

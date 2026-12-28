@@ -1,7 +1,7 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -17,24 +17,11 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
-import {
-  CERTIFICATE_KIND_LABELS,
-  PAYMENT_STATUS_LABELS,
-  type Certificate,
-} from '@/lib/certificates';
+import { useCertificates } from '@/api/hooks/use-certificates';
+import { useContract } from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
+import { CERTIFICATE_KIND_LABELS, PAYMENT_STATUS_LABELS } from '@/lib/certificates';
 import { formatRupiah } from '@/lib/format';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractHeader {
-  id: string;
-  number: string;
-  title: string;
-}
 
 export function CertificateList({
   contractId,
@@ -45,23 +32,9 @@ export function CertificateList({
 }) {
   const basePath =
     variant === 'owner' ? `/portal/contracts/${contractId}` : `/contracts/${contractId}`;
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractHeader>(`/api/v1/contracts/${contractId}`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const certificatesQuery = useQuery({
-    queryKey: ['certificates', contractId],
-    queryFn: () => apiFetch<Certificate[]>(`/api/v1/contracts/${contractId}/certificates`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const certificatesQuery = useCertificates(contractId, { enabled: meQuery.isSuccess });
 
   if (meQuery.isLoading) {
     return (

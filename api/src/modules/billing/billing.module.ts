@@ -4,8 +4,18 @@ import { ContractsModule } from '../contracts/contracts.module';
 import { IdentityModule } from '../identity/auth.module';
 import { TaxModule } from '../tax/tax.module';
 import { AdvanceLedgerController } from './advance-ledger.controller';
+import { ArController } from './ar.controller';
+import { DashboardController } from './dashboard.controller';
+import { DashboardService } from './dashboard.service';
+import { ArService } from './ar.service';
 import { AdvanceLedgerService } from './advance-ledger.service';
 import { CertificatesController } from './certificates.controller';
+import { HandoverEventsController } from './handover-events.controller';
+import { PaymentsController } from './payments.controller';
+import { PaymentsService } from './payments.service';
+import { RetentionController } from './retention.controller';
+import { RetentionService } from './retention.service';
+import { HandoverEventsService } from './handover-events.service';
 import { CertificatesService } from './certificates.service';
 import { ContractPositionController } from './contract-position.controller';
 import { ContractPositionService } from './contract-position.service';
@@ -26,6 +36,11 @@ import { PeriodsService } from './periods.service';
     PaymentApplicationsController,
     CertificatesController,
     AdvanceLedgerController,
+    HandoverEventsController,
+    RetentionController,
+    PaymentsController,
+    ArController,
+    DashboardController,
   ],
   providers: [
     PeriodsService,
@@ -35,6 +50,11 @@ import { PeriodsService } from './periods.service';
     PaymentApplicationApprovalHandler,
     CertificatesService,
     AdvanceLedgerService,
+    HandoverEventsService,
+    RetentionService,
+    PaymentsService,
+    ArService,
+    DashboardService,
   ],
   exports: [PeriodsService, MeasurementsService, PaymentApplicationsService, CertificatesService],
 })

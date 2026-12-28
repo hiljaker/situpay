@@ -3,21 +3,16 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Alert, Box, Button, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { ApiClientError, apiFetch } from '@/lib/api';
-
-interface InvitationPreview {
-  emailMasked: string;
-  role: 'OWNER_REVIEWER' | 'OWNER_VIEWER';
-  expiresAt: string;
-  project: { name: string; code: string };
-  contractorOrg: { name: string };
-  ownerOrg: { name: string };
-}
+import {
+  useAcceptInvitation,
+  useInvitationPreview,
+  type InvitationPreview,
+} from '@/api/hooks/use-invitations';
+import { ApiClientError } from '@/lib/api';
 
 const acceptSchema = z.object({
   name: z.string().trim().min(2, 'Nama minimal 2 karakter').max(200),
@@ -38,11 +33,12 @@ export default function InvitePage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [requiresSignIn, setRequiresSignIn] = useState(false);
 
-  const previewQuery = useQuery({
-    queryKey: ['invitation-preview', token],
-    queryFn: () => apiFetch<InvitationPreview>(`/api/v1/invitations/${token}/preview`),
-    enabled: token.length > 0,
-    retry: false,
+  const previewQuery = useInvitationPreview(token);
+  const acceptInvitation = useAcceptInvitation({
+    onSuccess: () => {
+      router.replace('/portal');
+      router.refresh();
+    },
   });
 
   const {
@@ -55,12 +51,7 @@ export default function InvitePage() {
     setFormError(null);
     setRequiresSignIn(false);
     try {
-      await apiFetch('/api/v1/invitations/accept', {
-        method: 'POST',
-        body: { token, name: values.name, password: values.password },
-      });
-      router.replace('/portal');
-      router.refresh();
+      await acceptInvitation.mutateAsync({ token, name: values.name, password: values.password });
     } catch (error) {
       if (error instanceof ApiClientError && error.code === 'ACCOUNT_EXISTS_SIGN_IN') {
         setRequiresSignIn(true);

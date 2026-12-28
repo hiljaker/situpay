@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -24,140 +24,29 @@ import {
   Typography,
 } from '@mui/material';
 import { AmountSummary } from '@/components/amount-summary';
-import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
+import { useContract } from '@/api/hooks/use-contracts';
+import {
+  useOwnerDecidePaymentApplication,
+  usePaymentApplication,
+  usePaymentApplicationPreview,
+  type ApplicationAdjustment,
+  type OwnerDecision,
+  type OwnerDecisionInput,
+} from '@/api/hooks/use-payment-applications';
+import { ApiClientError } from '@/lib/api';
 import { describeApiDetails } from '@/lib/api-details';
-import type { CertificateSummary } from '@/lib/certificates';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
 import {
   buildCertifiedLinePayload,
   hasCertificationErrors,
   initialCertificationInput,
   validateCertificationInput,
-  type CertificationLine,
   type CertificationLineInput,
 } from '@/lib/owner-certification';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractHeader {
-  id: string;
-  number: string;
-  title: string;
-}
-
-type OwnerDecision = 'CERTIFY' | 'REQUEST_CHANGES' | 'REJECT';
 
 interface DecisionDialogState {
   decision: OwnerDecision;
   comment: string;
-}
-
-interface ApplicationLine extends CertificationLine {
-  category: string | null;
-  quantity: string | null;
-  unitRate: string | null;
-  itemAmount: number;
-  claimedCumValue: number;
-  prevCertifiedCumValue: number;
-  earnedCumQty: string | null;
-  earnedCumBp: number | null;
-  earnedCumValue: number;
-  sortOrder: number;
-}
-
-interface ApplicationAdjustment {
-  id: string;
-  category: 'CORRECTION' | 'PENALTY' | 'OTHER';
-  description: string;
-  amount: number;
-  affectsInvoiceDpp: boolean;
-  referenceCertificateId: string | null;
-  sortOrder: number;
-}
-
-interface CertifiedLine {
-  sovItemId: string;
-  certifiedCumQty: string | null;
-  certifiedCumBp: number | null;
-  certifiedCumValue: number;
-  note: string | null;
-}
-
-interface OwnerApplication {
-  id: string;
-  contractId: string;
-  periodId: string;
-  periodLabel: string;
-  periodSequence: number;
-  periodStatus: string;
-  number: string;
-  status: string;
-  currentRevisionNo: number;
-  createdAt: string;
-  updatedAt: string;
-  submittedAt: string | null;
-  certifiedAt: string | null;
-  currentRevision: {
-    id: string;
-    revisionNo: number;
-    contractVersionNo: number;
-    measurementRevisionNo: number;
-    changeReason: string | null;
-    lines: ApplicationLine[];
-    adjustments: ApplicationAdjustment[];
-  } | null;
-  totals: {
-    claimedCumValue: number;
-    prevCertifiedCumValue: number;
-    claimedCurrentValue: number;
-  };
-  ownerDecision: string | null;
-  ownerDecisionComment: string | null;
-  ownerDecidedAt: string | null;
-  latestDecision: {
-    status: string;
-    comment: string | null;
-    decidedAt: string | null;
-  } | null;
-  certifiedLines: CertifiedLine[] | null;
-  certificate: CertificateSummary | null;
-  revisionHistory: {
-    id: string;
-    revisionNo: number;
-    changeReason: string | null;
-    staleFlags: string[];
-    createdAt: string;
-  }[];
-}
-
-interface ApplicationPreview {
-  estimateLabel: string;
-  taxPointDate: string;
-  taxRuleSet: {
-    code: string;
-    name: string;
-    ppnRateBp: number;
-    ppnDppFactorNum: number;
-    ppnDppFactorDen: number;
-  };
-  staleFlags: string[];
-  currentWorkValue: number;
-  advanceRecovery: number;
-  retentionWithheld: number;
-  retentionCapAmount: number;
-  remainingRetentionCap: number;
-  adjustmentsInDpp: number;
-  adjustmentsPostTax: number;
-  invoiceDpp: number;
-  ppnBase: number;
-  ppnAmount: number;
-  ppnChargedToOwner: number;
-  pphAmount: number;
-  pphDeducted: number;
-  netPayable: number;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -207,7 +96,6 @@ export default function OwnerPaymentApplicationDetailPage() {
   const applicationId = Array.isArray(params.applicationId)
     ? (params.applicationId[0] ?? '')
     : params.applicationId;
-  const queryClient = useQueryClient();
 
   const [lineInputs, setLineInputs] = useState<Record<string, CertificationLineInput>>({});
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
@@ -217,29 +105,11 @@ export default function OwnerPaymentApplicationDetailPage() {
   );
   const [notice, setNotice] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractHeader>(`/api/v1/contracts/${contractId}`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const appQuery = useQuery({
-    queryKey: ['payment-application', applicationId],
-    queryFn: () => apiFetch<OwnerApplication>(`/api/v1/payment-applications/${applicationId}`),
-    enabled: meQuery.isSuccess && applicationId.length > 0,
-    retry: false,
-  });
-  const previewQuery = useQuery({
-    queryKey: ['payment-application-preview', applicationId, appQuery.data?.updatedAt],
-    queryFn: () =>
-      apiFetch<ApplicationPreview>(`/api/v1/payment-applications/${applicationId}/preview`),
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const appQuery = usePaymentApplication(applicationId, { enabled: meQuery.isSuccess });
+  const previewQuery = usePaymentApplicationPreview(applicationId, appQuery.data?.updatedAt, {
     enabled: meQuery.isSuccess && appQuery.isSuccess,
-    retry: false,
   });
 
   const application = appQuery.data;
@@ -259,38 +129,10 @@ export default function OwnerPaymentApplicationDetailPage() {
     setLineInputs(nextInputs);
   }, [application, loadedKey]);
 
-  const decisionMutation = useMutation({
-    mutationFn: (current: DecisionDialogState) => {
-      if (!application || !application.currentRevision) {
-        throw new ApiClientError(400, 'VALIDATION_ERROR', 'Pengajuan belum dimuat.');
-      }
-      const comment = current.comment.trim();
-      const body =
-        current.decision === 'CERTIFY'
-          ? {
-              decision: 'CERTIFY' as const,
-              ...(comment.length > 0 ? { comment } : {}),
-              certifiedLines: application.currentRevision.lines.map((line) =>
-                buildCertifiedLinePayload(
-                  line,
-                  lineInputs[line.sovItemId] ?? initialCertificationInput(line),
-                ),
-              ),
-            }
-          : { decision: current.decision, comment };
-      return apiFetch<OwnerApplication>(
-        `/api/v1/payment-applications/${applicationId}/owner-decision`,
-        {
-          method: 'POST',
-          headers: { 'Idempotency-Key': createIdempotencyKey('owner-decision') },
-          body,
-        },
-      );
-    },
-    onSuccess: async (updated) => {
+  const decisionMutation = useOwnerDecidePaymentApplication(applicationId, contractId, {
+    onSuccess: (updated) => {
       setDialog(null);
       setDialogError(null);
-      queryClient.setQueryData(['payment-application', applicationId], updated);
       setNotice(
         updated.status === 'CERTIFIED'
           ? updated.certificate
@@ -304,25 +146,13 @@ export default function OwnerPaymentApplicationDetailPage() {
             ? 'Permintaan perubahan terkirim ke kontraktor.'
             : 'Pengajuan ditolak.',
       );
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['payment-application', applicationId] }),
-        queryClient.invalidateQueries({ queryKey: ['payment-applications', contractId] }),
-        queryClient.invalidateQueries({
-          queryKey: ['payment-application-preview', applicationId],
-        }),
-        queryClient.invalidateQueries({ queryKey: ['portal-pending-applications'] }),
-        queryClient.invalidateQueries({ queryKey: ['certificates', contractId] }),
-      ]);
     },
-    onError: async (error) => {
+    onError: (error) => {
       setDialogError({
         message:
           error instanceof ApiClientError ? error.message : 'Keputusan tidak dapat disimpan.',
         details: describeApiDetails(error instanceof ApiClientError ? error.details : undefined),
       });
-      if (error instanceof ApiClientError && error.code === 'APPLICATION_NOT_IN_OWNER_REVIEW') {
-        await queryClient.invalidateQueries({ queryKey: ['payment-application', applicationId] });
-      }
     },
   });
 
@@ -917,7 +747,21 @@ export default function OwnerPaymentApplicationDetailPage() {
                 }
                 onClick={() => {
                   setDialogError(null);
-                  decisionMutation.mutate(dialog);
+                  const comment = dialog.comment.trim();
+                  const input: OwnerDecisionInput =
+                    dialog.decision === 'CERTIFY'
+                      ? {
+                          decision: 'CERTIFY',
+                          ...(comment.length > 0 ? { comment } : {}),
+                          certifiedLines: revision.lines.map((line) =>
+                            buildCertifiedLinePayload(
+                              line,
+                              lineInputs[line.sovItemId] ?? initialCertificationInput(line),
+                            ),
+                          ),
+                        }
+                      : { decision: dialog.decision, comment };
+                  decisionMutation.mutate(input);
                 }}
               >
                 {decisionMutation.isPending

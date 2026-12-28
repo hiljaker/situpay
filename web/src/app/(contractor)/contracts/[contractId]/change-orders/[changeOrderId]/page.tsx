@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -15,7 +15,14 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
+import {
+  useCancelChangeOrder,
+  useChangeOrder,
+  useChangeOrderPreview,
+  useSubmitChangeOrder,
+  useUpdateChangeOrder,
+} from '@/api/hooks/use-change-orders';
+import { ApiClientError } from '@/lib/api';
 import {
   CHANGE_ORDER_STATUS_LABELS,
   computeLivePreview,
@@ -28,14 +35,8 @@ import {
   type ChangeOrderLineForm,
   type ChangeOrderLinePayload,
   type MeasurementMode,
-  type VariationPreview,
 } from '@/lib/change-orders';
 import { formatBasisPoints, formatRupiah } from '@/lib/format';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
 
 interface OrderDraft {
   title: string;
@@ -93,30 +94,15 @@ export default function ChangeOrderDetailPage() {
   const changeOrderId = Array.isArray(params.changeOrderId)
     ? (params.changeOrderId[0] ?? '')
     : params.changeOrderId;
-  const queryClient = useQueryClient();
 
   const [draft, setDraft] = useState<OrderDraft | null>(null);
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [apiError, setApiError] = useState<{ message: string; details: string[] } | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const orderQuery = useQuery({
-    queryKey: ['change-order', changeOrderId],
-    queryFn: () => apiFetch<ChangeOrder>(`/api/v1/change-orders/${changeOrderId}`),
-    enabled: meQuery.isSuccess && changeOrderId.length > 0,
-    retry: false,
-  });
-  const previewQuery = useQuery({
-    queryKey: ['change-order-preview', changeOrderId],
-    queryFn: () => apiFetch<VariationPreview>(`/api/v1/change-orders/${changeOrderId}/preview`),
-    enabled: meQuery.isSuccess && changeOrderId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const orderQuery = useChangeOrder(changeOrderId, { enabled: meQuery.isSuccess });
+  const previewQuery = useChangeOrderPreview(changeOrderId, { enabled: meQuery.isSuccess });
 
   const order = orderQuery.data;
   useEffect(() => {
@@ -126,55 +112,12 @@ export default function ChangeOrderDetailPage() {
     setDraft(draftFromOrder(order));
   }, [order]);
 
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      if (!draft) {
-        throw new ApiClientError(400, 'VALIDATION_ERROR', 'Draft addendum belum dimuat.');
-      }
-      const errors: string[] = [];
-      const lines: ChangeOrderLinePayload[] = [];
-      if (draft.title.trim().length < 2) {
-        errors.push('Judul addendum minimal 2 karakter.');
-      }
-      if (draft.reason.trim().length === 0) {
-        errors.push('Alasan perubahan wajib diisi.');
-      }
-      draft.lines.forEach((line, index) => {
-        const result = lineFormToPayload(line, index);
-        if (result.ok) {
-          lines.push(result.payload);
-        } else {
-          errors.push(...result.errors);
-        }
-      });
-      if (errors.length > 0) {
-        setFormErrors(errors);
-        setApiError(null);
-        setSuccessMessage(null);
-        throw new ApiClientError(400, 'LINE_VALIDATION', errors[0] ?? 'Data baris tidak valid.');
-      }
-      setFormErrors([]);
-      return apiFetch<ChangeOrder>(`/api/v1/change-orders/${changeOrderId}`, {
-        method: 'PATCH',
-        body: {
-          title: draft.title.trim(),
-          reason: draft.reason.trim(),
-          effectiveDate: draft.effectiveDate.trim() === '' ? null : draft.effectiveDate.trim(),
-          lines,
-        },
-      });
-    },
-    onSuccess: async (updated) => {
+  const saveMutation = useUpdateChangeOrder(changeOrderId, contractId, {
+    onSuccess: (updated) => {
       setApiError(null);
       setSuccessMessage(
         `Draft addendum tersimpan (revisi ${updated.revisionNo}, ${updated.lines.length} baris).`,
       );
-      queryClient.setQueryData(['change-order', changeOrderId], updated);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['change-order', changeOrderId] }),
-        queryClient.invalidateQueries({ queryKey: ['change-order-preview', changeOrderId] }),
-        queryClient.invalidateQueries({ queryKey: ['change-orders', contractId] }),
-      ]);
     },
     onError: (error) => {
       if (error instanceof ApiClientError && error.code === 'LINE_VALIDATION') {
@@ -189,27 +132,48 @@ export default function ChangeOrderDetailPage() {
     },
   });
 
-  const submitMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<{ id: string; revisionNo: number }>(
-        `/api/v1/change-orders/${changeOrderId}/submit`,
-        {
-          method: 'POST',
-          headers: { 'Idempotency-Key': createIdempotencyKey('submit-co') },
-        },
-      ),
-    onSuccess: async (approval) => {
+  function handleSave() {
+    if (!draft) {
+      return;
+    }
+    const errors: string[] = [];
+    const lines: ChangeOrderLinePayload[] = [];
+    if (draft.title.trim().length < 2) {
+      errors.push('Judul addendum minimal 2 karakter.');
+    }
+    if (draft.reason.trim().length === 0) {
+      errors.push('Alasan perubahan wajib diisi.');
+    }
+    draft.lines.forEach((line, index) => {
+      const result = lineFormToPayload(line, index);
+      if (result.ok) {
+        lines.push(result.payload);
+      } else {
+        errors.push(...result.errors);
+      }
+    });
+    if (errors.length > 0) {
+      setFormErrors(errors);
+      setApiError(null);
+      setSuccessMessage(null);
+      return;
+    }
+    setFormErrors([]);
+    saveMutation.mutate({
+      title: draft.title.trim(),
+      reason: draft.reason.trim(),
+      effectiveDate: draft.effectiveDate.trim() === '' ? null : draft.effectiveDate.trim(),
+      lines,
+    });
+  }
+
+  const submitMutation = useSubmitChangeOrder(changeOrderId, contractId, {
+    onSuccess: (approval) => {
       setApiError(null);
       setFormErrors([]);
       setSuccessMessage(
         `Addendum diajukan ke approval internal (siklus ${approval.revisionNo}). Pantau di menu Approval.`,
       );
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['change-order', changeOrderId] }),
-        queryClient.invalidateQueries({ queryKey: ['change-order-preview', changeOrderId] }),
-        queryClient.invalidateQueries({ queryKey: ['change-orders', contractId] }),
-        queryClient.invalidateQueries({ queryKey: ['approvals', 'pending'] }),
-      ]);
     },
     onError: (error) => {
       setSuccessMessage(null);
@@ -220,21 +184,11 @@ export default function ChangeOrderDetailPage() {
     },
   });
 
-  const cancelMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<ChangeOrder>(`/api/v1/change-orders/${changeOrderId}/cancel`, {
-        method: 'POST',
-      }),
-    onSuccess: async (cancelled) => {
+  const cancelMutation = useCancelChangeOrder(changeOrderId, contractId, {
+    onSuccess: (cancelled) => {
       setApiError(null);
       setFormErrors([]);
       setSuccessMessage(`Addendum ${cancelled.number} dibatalkan.`);
-      queryClient.setQueryData(['change-order', changeOrderId], cancelled);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['change-order', changeOrderId] }),
-        queryClient.invalidateQueries({ queryKey: ['change-order-preview', changeOrderId] }),
-        queryClient.invalidateQueries({ queryKey: ['change-orders', contractId] }),
-      ]);
     },
     onError: (error) => {
       setSuccessMessage(null);
@@ -664,7 +618,7 @@ export default function ChangeOrderDetailPage() {
                     onClick={() => {
                       setFormErrors([]);
                       setApiError(null);
-                      saveMutation.mutate();
+                      handleSave();
                     }}
                     disabled={saveMutation.isPending || cancelMutation.isPending}
                   >

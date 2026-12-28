@@ -1,8 +1,8 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState } from 'react';
 import Link from 'next/link';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -24,7 +24,12 @@ import {
   Typography,
 } from '@mui/material';
 import { PolicyFormFields } from '@/components/policy-form';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import {
+  useDeletePolicyPreset,
+  usePolicyPresets,
+  useSavePolicyPreset,
+} from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
 import {
   BUILTIN_PRESET_CODES,
   PRESET_LABELS,
@@ -35,11 +40,6 @@ import {
   type PolicyFormState,
   type PolicyPreset,
 } from '@/lib/policy';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
 
 interface EditorState {
   mode: 'create' | 'edit';
@@ -58,7 +58,6 @@ function detailsFromError(error: unknown): string[] {
 }
 
 export default function PolicyPresetsPage() {
-  const queryClient = useQueryClient();
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [editorErrors, setEditorErrors] = useState<string[]>([]);
   const [editorApiError, setEditorApiError] = useState<{
@@ -67,41 +66,11 @@ export default function PolicyPresetsPage() {
   } | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const presetsQuery = useQuery({
-    queryKey: ['policy-presets'],
-    queryFn: () => apiFetch<PolicyPreset[]>('/api/v1/policy-presets'),
-    enabled: meQuery.isSuccess,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const presetsQuery = usePolicyPresets({ enabled: meQuery.isSuccess });
 
-  const saveMutation = useMutation({
-    mutationFn: (current: EditorState) => {
-      const converted = formStateToPolicy(current.form);
-      if (!converted.ok) {
-        return Promise.reject(new Error(converted.errors.join('\n')));
-      }
-      if (current.mode === 'create') {
-        return apiFetch<PolicyPreset>('/api/v1/policy-presets', {
-          method: 'POST',
-          body: {
-            code: current.code.trim().toUpperCase(),
-            name: current.name.trim(),
-            basePresetCode: current.basePresetCode,
-            policy: converted.policy,
-          },
-        });
-      }
-      return apiFetch<PolicyPreset>(`/api/v1/policy-presets/${current.presetId ?? ''}`, {
-        method: 'PATCH',
-        body: { name: current.name.trim(), policy: converted.policy },
-      });
-    },
-    onSuccess: async (saved) => {
+  const saveMutation = useSavePolicyPreset({
+    onSuccess: (saved) => {
       setEditor(null);
       setEditorErrors([]);
       setEditorApiError(null);
@@ -110,7 +79,6 @@ export default function PolicyPresetsPage() {
           ? `Preset ${saved.name} dibuat.`
           : `Preset ${saved.name} diperbarui.`,
       );
-      await queryClient.invalidateQueries({ queryKey: ['policy-presets'] });
     },
     onError: (error) => {
       if (error instanceof ApiClientError) {
@@ -124,12 +92,9 @@ export default function PolicyPresetsPage() {
     },
   });
 
-  const deleteMutation = useMutation({
-    mutationFn: (presetId: string) =>
-      apiFetch<void>(`/api/v1/policy-presets/${presetId}`, { method: 'DELETE' }),
-    onSuccess: async () => {
+  const deleteMutation = useDeletePolicyPreset({
+    onSuccess: () => {
       setActionMessage('Preset custom dihapus.');
-      await queryClient.invalidateQueries({ queryKey: ['policy-presets'] });
     },
     onError: (error) => {
       setActionMessage(error instanceof ApiClientError ? error.message : 'Preset gagal dihapus.');
@@ -401,9 +366,27 @@ export default function PolicyPresetsPage() {
               <Button
                 variant="contained"
                 onClick={() => {
+                  if (!editor) {
+                    return;
+                  }
                   setEditorErrors([]);
                   setEditorApiError(null);
-                  saveMutation.mutate(editor);
+                  const converted = formStateToPolicy(editor.form);
+                  if (!converted.ok) {
+                    setEditorErrors(converted.errors);
+                    return;
+                  }
+                  saveMutation.mutate({
+                    presetId: editor.mode === 'create' ? null : editor.presetId,
+                    ...(editor.mode === 'create'
+                      ? {
+                          code: editor.code.trim().toUpperCase(),
+                          basePresetCode: editor.basePresetCode,
+                        }
+                      : {}),
+                    name: editor.name.trim(),
+                    policy: converted.policy,
+                  });
                 }}
                 disabled={saveMutation.isPending}
               >

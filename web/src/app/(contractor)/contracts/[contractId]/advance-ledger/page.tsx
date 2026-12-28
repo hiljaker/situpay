@@ -1,8 +1,8 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -18,41 +18,10 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { useAdvanceLedger, type AdvanceLedgerEntry } from '@/api/hooks/use-advance-ledger';
+import { useContract } from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
 import { formatRupiah } from '@/lib/format';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractHeader {
-  id: string;
-  number: string;
-  title: string;
-}
-
-interface AdvanceLedgerEntry {
-  id: string;
-  entryType: 'ESTABLISHED' | 'RECOVERED';
-  amount: number;
-  occurredAt: string;
-  certificateId: string | null;
-  certificateNo: string | null;
-  invoiceNo: string | null;
-  certificateIssueDate: string | null;
-  runningBalance: number;
-  createdByUserId: string | null;
-}
-
-interface AdvanceLedger {
-  contractId: string;
-  advanceAmount: number;
-  advanceRecovered: number;
-  balance: number;
-  entryCount: number;
-  entries: AdvanceLedgerEntry[];
-}
 
 const ENTRY_TYPE_LABELS: Record<AdvanceLedgerEntry['entryType'], string> = {
   ESTABLISHED: 'DP ditetapkan',
@@ -81,23 +50,9 @@ export default function AdvanceLedgerPage() {
     ? (params.contractId[0] ?? '')
     : params.contractId;
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractHeader>(`/api/v1/contracts/${contractId}`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const ledgerQuery = useQuery({
-    queryKey: ['advance-ledger', contractId],
-    queryFn: () => apiFetch<AdvanceLedger>(`/api/v1/contracts/${contractId}/advance-ledger`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const ledgerQuery = useAdvanceLedger(contractId, { enabled: meQuery.isSuccess });
 
   if (meQuery.isLoading) {
     return (

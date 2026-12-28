@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -20,80 +20,30 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch, apiUpload } from '@/lib/api';
+import {
+  useCommitSovImport,
+  useContract,
+  useUploadSovImport,
+  type SovImportPreview,
+} from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
 import { formatRupiah } from '@/lib/format';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractResponse {
-  id: string;
-  number: string;
-  title: string;
-  status: string;
-  baselineContractSum: number;
-}
-
-interface ImportPreview {
-  importId: string;
-  fileName: string;
-  fileHash: string;
-  locale: 'id' | 'en';
-  totalRows: number;
-  validRows: number;
-  errorRows: number;
-  totalAmount: number;
-  rows: {
-    rowNumber: number;
-    code: string;
-    description: string;
-    measurementMode: string;
-    amount: number;
-  }[];
-  errors: { rowNumber: number; field?: string; code: string; message: string }[];
-  expiresAt: string;
-}
 
 export default function SovImportPage() {
   const params = useParams<{ contractId: string }>();
   const contractId = Array.isArray(params.contractId)
     ? (params.contractId[0] ?? '')
     : params.contractId;
-  const queryClient = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   const [locale, setLocale] = useState<'id' | 'en'>('id');
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [preview, setPreview] = useState<SovImportPreview | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractResponse>(`/api/v1/contracts/${contractId}`),
-    enabled: contractId.length > 0 && meQuery.isSuccess,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
 
-  const uploadMutation = useMutation({
-    mutationFn: async () => {
-      if (!file) {
-        throw new ApiClientError(
-          400,
-          'VALIDATION_ERROR',
-          'Pilih file CSV atau XLSX terlebih dahulu.',
-        );
-      }
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('locale', locale);
-      return apiUpload<ImportPreview>(`/api/v1/contracts/${contractId}/draft/sov-import`, formData);
-    },
+  const uploadMutation = useUploadSovImport(contractId, {
     onSuccess: (result) => {
       setErrorMessage(null);
       setSuccessMessage(null);
@@ -107,24 +57,14 @@ export default function SovImportPage() {
     },
   });
 
-  const commitMutation = useMutation({
-    mutationFn: async () => {
-      if (!preview) {
-        throw new ApiClientError(400, 'VALIDATION_ERROR', 'Belum ada preview untuk di-commit.');
-      }
-      return apiFetch<{ importId: string; imported: number; totalAmount: number }>(
-        `/api/v1/contracts/${contractId}/draft/sov-import/${preview.importId}/commit`,
-        { method: 'POST' },
-      );
-    },
-    onSuccess: async (result) => {
+  const commitMutation = useCommitSovImport(contractId, {
+    onSuccess: (result) => {
       setErrorMessage(null);
       setPreview(null);
       setFile(null);
       setSuccessMessage(
         `${result.imported} item SOV diimpor (total ${formatRupiah(result.totalAmount)}).`,
       );
-      await queryClient.invalidateQueries({ queryKey: ['sov-draft', contractId] });
     },
     onError: (error) => {
       setErrorMessage(
@@ -136,7 +76,11 @@ export default function SovImportPage() {
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     setErrorMessage(null);
-    uploadMutation.mutate();
+    if (!file) {
+      setErrorMessage('Pilih file CSV atau XLSX terlebih dahulu.');
+      return;
+    }
+    uploadMutation.mutate({ file, locale });
   };
 
   if (meQuery.isLoading) {
@@ -292,7 +236,7 @@ export default function SovImportPage() {
               disabled={
                 preview.errorRows > 0 || preview.validRows === 0 || commitMutation.isPending
               }
-              onClick={() => commitMutation.mutate()}
+              onClick={() => commitMutation.mutate(preview.importId)}
             >
               {commitMutation.isPending ? 'Mengimpor…' : `Commit ${preview.validRows} item`}
             </Button>

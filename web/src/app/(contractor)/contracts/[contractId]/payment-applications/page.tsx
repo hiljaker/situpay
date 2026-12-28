@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -20,35 +20,10 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { useContract } from '@/api/hooks/use-contracts';
+import { usePaymentApplications } from '@/api/hooks/use-payment-applications';
+import { ApiClientError } from '@/lib/api';
 import { formatRupiah } from '@/lib/format';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractResponse {
-  id: string;
-  number: string;
-  title: string;
-  status: string;
-}
-
-interface PaymentApplicationSummary {
-  id: string;
-  number: string;
-  periodLabel: string;
-  periodSequence: number;
-  status: string;
-  currentRevisionNo: number;
-  updatedAt: string;
-  totals: {
-    claimedCumValue: number;
-    prevCertifiedCumValue: number;
-    claimedCurrentValue: number;
-  };
-}
 
 const STATUS_OPTIONS = [
   'DRAFT',
@@ -67,28 +42,13 @@ export default function PaymentApplicationsListPage() {
     : params.contractId;
   const [status, setStatus] = useState('');
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractResponse>(`/api/v1/contracts/${contractId}`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const applicationsQuery = useQuery({
-    queryKey: ['payment-applications', contractId, status],
-    queryFn: () =>
-      apiFetch<PaymentApplicationSummary[]>(
-        `/api/v1/contracts/${contractId}/payment-applications${
-          status.length > 0 ? `?status=${status}` : ''
-        }`,
-      ),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const applicationsQuery = usePaymentApplications(
+    contractId,
+    status.length > 0 ? { status } : {},
+    { enabled: meQuery.isSuccess },
+  );
 
   if (meQuery.isLoading) {
     return (

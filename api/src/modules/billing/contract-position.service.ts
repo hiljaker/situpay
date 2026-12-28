@@ -4,6 +4,8 @@ import { parseScaledDecimal } from '../../domain/money';
 import { ApiError } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import type { AuthContext } from '../identity/auth.types';
+import type { ArExportResult } from './ar.service';
+import { toCsv } from './csv.util';
 
 export interface PositionItemView {
   sovItemId: string;
@@ -65,6 +67,34 @@ export interface ContractPositionView {
     status: string;
     submittedAt: Date | null;
   } | null;
+  items: PositionItemView[];
+}
+
+export interface BillingSummaryView {
+  contractId: string;
+  contractNumber: string;
+  asOf: string;
+  scope: 'full' | 'summary';
+  contractVersionNo: number;
+  contractSum: number;
+  totals: {
+    earnedCum: number;
+    certifiedCum: number;
+    claimedCum: number;
+    paidCum: number;
+    retentionHeld: number;
+    advanceAmount: number;
+    advanceRecovered: number;
+    dpRemaining: number;
+    arOutstanding: number;
+    unbilledWorkTotal: number;
+    unbilledDeductionTotal: number;
+    netUnbilled: number;
+    overbillingTotal: number;
+  };
+  latestMeasurement: ContractPositionView['latestMeasurement'];
+  latestCertificate: ContractPositionView['latestCertificate'];
+  latestApplication: ContractPositionView['latestApplication'];
   items: PositionItemView[];
 }
 
@@ -155,14 +185,173 @@ export class ContractPositionService {
     };
   }
 
+  async getBillingSummary(
+    auth: AuthContext,
+    contractId: string,
+    asOfRaw: string | undefined,
+    format: 'json' | 'csv',
+  ): Promise<ArExportResult<BillingSummaryView>> {
+    const isOwner = auth.organizationType === 'OWNER';
+    const position = await this.compute(auth, contractId, asOfRaw, true, true);
+    const contract = await this.prisma.contract.findUniqueOrThrow({
+      where: { id: position.contractId },
+      select: { number: true },
+    });
+    const body: BillingSummaryView = {
+      contractId: position.contractId,
+      contractNumber: contract.number,
+      asOf: position.asOf,
+      scope: isOwner ? 'summary' : 'full',
+      contractVersionNo: position.contractVersionNo,
+      contractSum: position.contractSum,
+      totals: {
+        earnedCum: position.earnedCum,
+        certifiedCum: position.certifiedCum,
+        claimedCum: position.claimedCum,
+        paidCum: position.paidCum,
+        retentionHeld: position.retentionHeld,
+        advanceAmount: position.advanceAmount,
+        advanceRecovered: position.advanceRecovered,
+        dpRemaining: position.dpRemaining,
+        arOutstanding: position.arOutstanding,
+        unbilledWorkTotal: position.unbilledWorkTotal,
+        unbilledDeductionTotal: position.unbilledDeductionTotal,
+        netUnbilled: position.netUnbilled,
+        overbillingTotal: position.overbillingTotal,
+      },
+      latestMeasurement: position.latestMeasurement,
+      latestCertificate: position.latestCertificate,
+      latestApplication: isOwner ? null : position.latestApplication,
+      items: isOwner ? [] : position.items,
+    };
+    if (format === 'json') {
+      return { kind: 'json', body };
+    }
+    if (isOwner) {
+      throw ApiError.forbidden(
+        'FORBIDDEN_ROLE',
+        'Ekspor CSV ringkasan hanya tersedia untuk peran kontraktor',
+      );
+    }
+    const header = [
+      'asOf',
+      'contractNumber',
+      'contractVersionNo',
+      'contractSum',
+      'earnedCum',
+      'certifiedCum',
+      'claimedCum',
+      'paidCum',
+      'retentionHeld',
+      'advanceAmount',
+      'advanceRecovered',
+      'dpRemaining',
+      'arOutstanding',
+      'unbilledWorkTotal',
+      'unbilledDeductionTotal',
+      'netUnbilled',
+      'overbillingTotal',
+    ];
+    const row = [
+      body.asOf,
+      body.contractNumber,
+      body.contractVersionNo,
+      body.contractSum,
+      body.totals.earnedCum,
+      body.totals.certifiedCum,
+      body.totals.claimedCum,
+      body.totals.paidCum,
+      body.totals.retentionHeld,
+      body.totals.advanceAmount,
+      body.totals.advanceRecovered,
+      body.totals.dpRemaining,
+      body.totals.arOutstanding,
+      body.totals.unbilledWorkTotal,
+      body.totals.unbilledDeductionTotal,
+      body.totals.netUnbilled,
+      body.totals.overbillingTotal,
+    ];
+    return {
+      kind: 'csv',
+      fileName: `summary-${body.contractNumber}-${body.asOf}.csv`,
+      content: toCsv(header, [row]),
+    };
+  }
+
+  async getUnderbillingExport(
+    auth: AuthContext,
+    contractId: string,
+    asOfRaw: string | undefined,
+    format: 'json' | 'csv',
+  ): Promise<ArExportResult<UnderbillingReportView>> {
+    const report = await this.getUnderbillingReport(auth, contractId, asOfRaw);
+    if (format === 'json') {
+      return { kind: 'json', body: report };
+    }
+    const header = [
+      'code',
+      'description',
+      'measurementMode',
+      'unit',
+      'itemAmount',
+      'earnedProgress',
+      'certifiedProgress',
+      'progressGap',
+      'claimedProgress',
+      'earnedCumValue',
+      'certifiedCumValue',
+      'claimedCumValue',
+      'unbilledValueSigned',
+      'underbilling',
+      'unbilledDeduction',
+      'overbillingValue',
+      'overbillingProgress',
+    ];
+    const rows = report.items.map((item) => [
+      item.code,
+      item.description,
+      item.measurementMode,
+      item.unit,
+      item.itemAmount,
+      item.earnedProgress,
+      item.certifiedProgress,
+      item.progressGap,
+      item.claimedProgress,
+      item.earnedCumValue,
+      item.certifiedCumValue,
+      item.claimedCumValue,
+      item.unbilledValueSigned,
+      item.underbilling,
+      item.unbilledDeduction,
+      item.overbillingValue,
+      item.overbillingProgress,
+    ]);
+    return {
+      kind: 'csv',
+      fileName: `underbilling-${report.contractId}-${report.asOf}.csv`,
+      content: toCsv(header, rows),
+    };
+  }
+
   private async compute(
     auth: AuthContext,
     contractId: string,
     asOfRaw: string | undefined,
     includeMeta: boolean,
+    allowOwner = false,
   ): Promise<ContractPositionView> {
+    const useOwnerScope = allowOwner && auth.organizationType === 'OWNER';
     const contract = await this.prisma.contract.findFirst({
-      where: { id: contractId, contractorOrgId: auth.organizationId },
+      where: useOwnerScope
+        ? {
+            id: contractId,
+            status: { in: ['ACTIVE', 'CLOSED'] },
+            project: {
+              ownerOrgId: auth.organizationId,
+              ownerAccess: { some: { userId: auth.userId } },
+            },
+          }
+        : { id: contractId, contractorOrgId: auth.organizationId },
     });
     if (!contract) {
       throw ApiError.notFound('Kontrak tidak ditemukan');

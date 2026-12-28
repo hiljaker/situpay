@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -20,81 +20,10 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { useContract } from '@/api/hooks/use-contracts';
+import { useContractPosition } from '@/api/hooks/use-position';
+import { ApiClientError, apiUrl } from '@/lib/api';
 import { formatNumber, formatRupiah } from '@/lib/format';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractResponse {
-  id: string;
-  number: string;
-  title: string;
-  status: string;
-}
-
-interface PositionItem {
-  sovItemId: string;
-  code: string;
-  description: string;
-  measurementMode: 'QUANTITY' | 'WEIGHT';
-  unit: string | null;
-  itemAmount: number;
-  earnedProgress: string | number;
-  certifiedProgress: string | number;
-  progressGap: string | number;
-  claimedProgress: string | number | null;
-  earnedCumValue: number;
-  certifiedCumValue: number;
-  claimedCumValue: number;
-  unbilledValueSigned: number;
-  underbilling: number;
-  unbilledDeduction: number;
-  overbillingValue: number;
-  overbillingProgress: string | number;
-}
-
-interface ContractPosition {
-  contractId: string;
-  asOf: string;
-  contractVersionNo: number;
-  contractSum: number;
-  earnedCum: number;
-  certifiedCum: number;
-  claimedCum: number;
-  paidCum: number;
-  retentionHeld: number;
-  advanceAmount: number;
-  advanceRecovered: number;
-  dpRemaining: number;
-  arOutstanding: number;
-  unbilledWorkTotal: number;
-  unbilledDeductionTotal: number;
-  netUnbilled: number;
-  overbillingTotal: number;
-  latestMeasurement: {
-    id: string;
-    periodLabel: string;
-    periodSequence: number;
-    revisionNo: number;
-    confirmedAt: string | null;
-  } | null;
-  latestCertificate: {
-    id: string;
-    certificateNo: string;
-    issueDate: string;
-    netPayable: number;
-  } | null;
-  latestApplication: {
-    id: string;
-    number: string;
-    status: string;
-    submittedAt: string | null;
-  } | null;
-  items: PositionItem[];
-}
 
 function Metric({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
@@ -125,28 +54,9 @@ export default function ContractPositionPage() {
     : params.contractId;
   const [asOf, setAsOf] = useState('');
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractResponse>(`/api/v1/contracts/${contractId}`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const positionQuery = useQuery({
-    queryKey: ['contract-position', contractId, asOf],
-    queryFn: () =>
-      apiFetch<ContractPosition>(
-        `/api/v1/contracts/${contractId}/position${
-          asOf.trim().length > 0 ? `?asOf=${encodeURIComponent(asOf.trim())}` : ''
-        }`,
-      ),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const positionQuery = useContractPosition(contractId, asOf, { enabled: meQuery.isSuccess });
 
   if (meQuery.isLoading) {
     return (
@@ -183,7 +93,7 @@ export default function ContractPositionPage() {
           mb: 1,
         }}
       >
-        POSISI PROYEK & UNDERBILLING
+        RINGKASAN PROYEK & UNDERBILLING
       </Typography>
       <Typography variant="h2" component="h1" sx={{ mb: 0.5 }}>
         {contract ? `${contract.number} — ${contract.title}` : 'Posisi proyek'}
@@ -214,11 +124,59 @@ export default function ContractPositionPage() {
         </Button>
         <Button
           component={Link}
+          href={`/contracts/${contractId}/retention-ledger`}
+          variant="outlined"
+          size="small"
+        >
+          Ledger retensi
+        </Button>
+        <Button
+          component={Link}
           href={`/contracts/${contractId}/certificates`}
           variant="outlined"
           size="small"
         >
           Sertifikat & invoice
+        </Button>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/payments`}
+          variant="outlined"
+          size="small"
+        >
+          Pembayaran
+        </Button>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/receivables`}
+          variant="outlined"
+          size="small"
+        >
+          Piutang & aging
+        </Button>
+        <Button
+          variant="outlined"
+          size="small"
+          component="a"
+          href={apiUrl(
+            `/api/v1/contracts/${contractId}/reports/summary?format=csv${
+              asOf.trim().length > 0 ? `&asOf=${encodeURIComponent(asOf.trim())}` : ''
+            }`,
+          )}
+        >
+          Unduh CSV ringkasan
+        </Button>
+        <Button
+          variant="outlined"
+          size="small"
+          component="a"
+          href={apiUrl(
+            `/api/v1/contracts/${contractId}/reports/underbilling?format=csv${
+              asOf.trim().length > 0 ? `&asOf=${encodeURIComponent(asOf.trim())}` : ''
+            }`,
+          )}
+        >
+          Unduh CSV underbilling
         </Button>
       </Stack>
 

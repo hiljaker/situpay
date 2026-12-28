@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -23,21 +23,13 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
-import { CHANGE_ORDER_STATUS_LABELS, type ChangeOrder } from '@/lib/change-orders';
+import { useOwnerDecideChangeOrder } from '@/api/hooks/use-change-orders';
+import { useChangeOrder } from '@/api/hooks/use-change-orders';
+import { useContract } from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
+import { CHANGE_ORDER_STATUS_LABELS } from '@/lib/change-orders';
 import { formatNumber, formatRupiah } from '@/lib/format';
 import { formatPolicyDetail } from '@/lib/policy';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractHeader {
-  id: string;
-  number: string;
-  title: string;
-}
 
 type Decision = 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT';
 
@@ -67,42 +59,20 @@ export default function OwnerChangeOrderDetailPage() {
   const changeOrderId = Array.isArray(params.changeOrderId)
     ? (params.changeOrderId[0] ?? '')
     : params.changeOrderId;
-  const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<DecisionDialogState | null>(null);
   const [dialogError, setDialogError] = useState<{ message: string; details: string[] } | null>(
     null,
   );
   const [notice, setNotice] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractHeader>(`/api/v1/contracts/${contractId}`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const orderQuery = useQuery({
-    queryKey: ['change-order', changeOrderId],
-    queryFn: () => apiFetch<ChangeOrder>(`/api/v1/change-orders/${changeOrderId}`),
-    enabled: meQuery.isSuccess && changeOrderId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const orderQuery = useChangeOrder(changeOrderId, { enabled: meQuery.isSuccess });
 
-  const decideMutation = useMutation({
-    mutationFn: (current: DecisionDialogState) =>
-      apiFetch<ChangeOrder>(`/api/v1/change-orders/${changeOrderId}/owner-decision`, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': createIdempotencyKey('owner-decision') },
-        body: { decision: current.decision, comment: current.comment.trim() },
-      }),
-    onSuccess: async (updated) => {
+  const decideMutation = useOwnerDecideChangeOrder(changeOrderId, contractId, {
+    onSuccess: (updated) => {
       setDialog(null);
       setDialogError(null);
-      queryClient.setQueryData(['change-order', changeOrderId], updated);
       setNotice(
         updated.status === 'APPROVED'
           ? 'Addendum disetujui. Kontrak mendapat versi baru dan draft pengajuan lama ditandai stale.'
@@ -110,23 +80,13 @@ export default function OwnerChangeOrderDetailPage() {
             ? 'Permintaan perubahan terkirim ke kontraktor.'
             : 'Addendum ditolak.',
       );
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['change-order', changeOrderId] }),
-        queryClient.invalidateQueries({ queryKey: ['contract', contractId] }),
-        queryClient.invalidateQueries({ queryKey: ['change-orders', contractId] }),
-        queryClient.invalidateQueries({ queryKey: ['contract-version-sov', contractId] }),
-        queryClient.invalidateQueries({ queryKey: ['portal-pending-addenda'] }),
-      ]);
     },
-    onError: async (error) => {
+    onError: (error) => {
       setDialogError({
         message:
           error instanceof ApiClientError ? error.message : 'Keputusan tidak dapat disimpan.',
         details: detailLines(error instanceof ApiClientError ? error.details : undefined),
       });
-      if (error instanceof ApiClientError && error.code === 'CHANGE_ORDER_NOT_IN_OWNER_REVIEW') {
-        await queryClient.invalidateQueries({ queryKey: ['change-order', changeOrderId] });
-      }
     },
   });
 

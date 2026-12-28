@@ -431,6 +431,108 @@ export class ContractsService {
     return this.get(auth, contractId);
   }
 
+  async close(auth: AuthContext, contractId: string): Promise<ContractView> {
+    await this.prisma.$transaction(async (tx) => {
+      const candidate = await tx.contract.findFirst({
+        where: { id: contractId, contractorOrgId: auth.organizationId },
+        select: { id: true },
+      });
+      if (!candidate) {
+        throw ApiError.notFound('Kontrak tidak ditemukan');
+      }
+      await tx.$queryRaw`
+        SELECT id FROM contracts WHERE id = ${candidate.id}::uuid FOR UPDATE
+      `;
+      const contract = await tx.contract.findUniqueOrThrow({ where: { id: candidate.id } });
+      if (contract.status === 'CLOSED') {
+        throw ApiError.conflict('CONTRACT_STATE_CONFLICT', 'Kontrak sudah berstatus CLOSED');
+      }
+      if (contract.status !== 'ACTIVE') {
+        throw ApiError.conflict(
+          'CONTRACT_STATE_CONFLICT',
+          `Hanya kontrak ACTIVE yang dapat ditutup (status ${contract.status})`,
+        );
+      }
+      const blockers: { code: string; message: string; [key: string]: unknown }[] = [];
+      const fho = await tx.handoverEvent.findFirst({
+        where: { contractId: contract.id, kind: 'FHO', status: 'CONFIRMED' },
+        select: { id: true },
+      });
+      if (!fho) {
+        blockers.push({
+          code: 'FHO_NOT_CONFIRMED',
+          message: 'Event FHO belum dikonfirmasi owner',
+        });
+      }
+      const openPeriods = await tx.billingPeriod.count({
+        where: { contractId: contract.id, status: 'OPEN' },
+      });
+      if (openPeriods > 0) {
+        blockers.push({
+          code: 'PERIODS_NOT_CLOSED',
+          message: `${openPeriods} periode termin masih OPEN`,
+          count: openPeriods,
+        });
+      }
+      const runningApplications = await tx.paymentApplication.count({
+        where: {
+          contractId: contract.id,
+          status: { in: ['DRAFT', 'INTERNAL_REVIEW', 'CHANGES_REQUESTED', 'OWNER_REVIEW'] },
+        },
+      });
+      if (runningApplications > 0) {
+        blockers.push({
+          code: 'PAYMENT_APPLICATIONS_IN_PROGRESS',
+          message: `${runningApplications} pengajuan pembayaran masih berjalan`,
+          count: runningApplications,
+        });
+      }
+      const retentionEntries = await tx.retentionLedgerEntry.findMany({
+        where: { contractId: contract.id },
+        select: { entryType: true, amount: true },
+      });
+      let retentionBalance = 0n;
+      for (const entry of retentionEntries) {
+        retentionBalance += entry.entryType === 'WITHHELD' ? entry.amount : -entry.amount;
+      }
+      if (retentionBalance > 0n) {
+        blockers.push({
+          code: 'RETENTION_BALANCE_OUTSTANDING',
+          message: `Saldo retensi masih ${toMoney(retentionBalance)}`,
+          balance: toMoney(retentionBalance),
+        });
+      }
+      if (blockers.length > 0) {
+        throw ApiError.conflict(
+          'CONTRACT_CLOSE_BLOCKED',
+          'Prasyarat penutupan kontrak belum terpenuhi',
+          blockers,
+        );
+      }
+      const now = new Date();
+      await tx.contract.update({
+        where: { id: contract.id },
+        data: { status: 'CLOSED', closedAt: now, closedByUserId: auth.userId },
+      });
+      await this.audit.record({
+        auth,
+        organizationId: contract.contractorOrgId,
+        entityType: 'Contract',
+        entityId: contract.id,
+        action: 'contract.closed',
+        summary: `Kontrak ${contract.number} ditutup`,
+        metadata: {
+          contractId: contract.id,
+          contractNumber: contract.number,
+          closedAt: now.toISOString(),
+          fhoEventId: fho?.id ?? null,
+        },
+        client: tx,
+      });
+    });
+    return this.get(auth, contractId);
+  }
+
   async validateDraftPolicy(
     auth: AuthContext,
     contractId: string,

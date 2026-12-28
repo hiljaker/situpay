@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -20,20 +19,14 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  organizations: { id: string; name: string; type: string; roles: string[] }[];
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface OrganizationMember {
-  id: string;
-  user: { id: string; email: string; name: string };
-  roles: string[];
-  createdAt: string;
-}
+import {
+  useOrganizationMembers,
+  useRemoveMember,
+  useUpdateMemberRoles,
+  type OrganizationMember,
+} from '@/api/hooks/use-organization';
+import { useLogout, useMe } from '@/api/hooks/use-auth';
+import { ApiClientError } from '@/lib/api';
 
 const CONTRACTOR_ROLES: { value: string; label: string }[] = [
   { value: 'CONTRACTOR_ADMIN', label: 'Contractor Admin' },
@@ -42,16 +35,21 @@ const CONTRACTOR_ROLES: { value: string; label: string }[] = [
   { value: 'FINANCE_AR', label: 'Finance AR' },
 ];
 
-function MemberRow({
-  member,
-  onChanged,
-}: {
-  member: OrganizationMember;
-  onChanged: () => Promise<void>;
-}) {
+function MemberRow({ member }: { member: OrganizationMember }) {
   const [selectedRoles, setSelectedRoles] = useState<string[]>(member.roles);
   const [error, setError] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
+
+  const updateRoles = useUpdateMemberRoles({
+    onError: (caught) => {
+      setError(caught instanceof ApiClientError ? caught.message : 'Role tidak dapat disimpan.');
+    },
+  });
+  const removeMember = useRemoveMember({
+    onError: (caught) => {
+      setError(caught instanceof ApiClientError ? caught.message : 'Anggota tidak dapat dilepas.');
+    },
+  });
+  const isSaving = updateRoles.isPending;
 
   const toggleRole = (role: string) => {
     setSelectedRoles((current) =>
@@ -59,35 +57,19 @@ function MemberRow({
     );
   };
 
-  const save = async () => {
+  const save = () => {
     setError(null);
-    setIsSaving(true);
-    try {
-      await apiFetch(`/api/v1/members/${member.id}/roles`, {
-        method: 'PATCH',
-        body: { roles: selectedRoles },
-      });
-      await onChanged();
-    } catch (caught) {
-      setError(caught instanceof ApiClientError ? caught.message : 'Role tidak dapat disimpan.');
-    } finally {
-      setIsSaving(false);
-    }
+    updateRoles.mutate({ memberId: member.id, roles: selectedRoles });
   };
 
-  const remove = async () => {
+  const remove = () => {
     if (
       !window.confirm(`Lepas akses ${member.user.name} (${member.user.email}) dari organisasi?`)
     ) {
       return;
     }
     setError(null);
-    try {
-      await apiFetch(`/api/v1/members/${member.id}`, { method: 'DELETE' });
-      await onChanged();
-    } catch (caught) {
-      setError(caught instanceof ApiClientError ? caught.message : 'Anggota tidak dapat dilepas.');
-    }
+    removeMember.mutate(member.id);
   };
 
   return (
@@ -130,7 +112,13 @@ function MemberRow({
           >
             {isSaving ? 'Menyimpan…' : 'Simpan role'}
           </Button>
-          <Button size="small" variant="outlined" color="secondary" onClick={remove}>
+          <Button
+            size="small"
+            variant="outlined"
+            color="secondary"
+            onClick={remove}
+            disabled={removeMember.isPending}
+          >
             Lepas
           </Button>
         </Stack>
@@ -141,29 +129,17 @@ function MemberRow({
 
 export default function UsersSettingsPage() {
   const router = useRouter();
-  const queryClient = useQueryClient();
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
+  const meQuery = useMe();
 
   const isContractorAdmin =
     meQuery.data?.activeOrganization?.type === 'CONTRACTOR' &&
     meQuery.data.activeOrganization.roles.includes('CONTRACTOR_ADMIN');
 
-  const membersQuery = useQuery({
-    queryKey: ['organization-members'],
-    queryFn: () => apiFetch<OrganizationMember[]>('/api/v1/organizations/current/members'),
-    enabled: isContractorAdmin,
-    retry: false,
-  });
+  const membersQuery = useOrganizationMembers({ enabled: isContractorAdmin });
 
-  const logout = useMutation({
-    mutationFn: () => apiFetch<void>('/api/v1/auth/logout', { method: 'POST' }),
-    onSuccess: async () => {
-      queryClient.clear();
+  const logout = useLogout({
+    onSuccess: () => {
       router.replace('/login');
     },
   });
@@ -247,16 +223,7 @@ export default function UsersSettingsPage() {
               </TableHead>
               <TableBody>
                 {(membersQuery.data ?? []).map((member) => (
-                  <MemberRow
-                    key={`${member.id}-${member.roles.join(',')}`}
-                    member={member}
-                    onChanged={async () => {
-                      await Promise.all([
-                        queryClient.invalidateQueries({ queryKey: ['organization-members'] }),
-                        queryClient.invalidateQueries({ queryKey: ['me'] }),
-                      ]);
-                    }}
-                  />
+                  <MemberRow key={`${member.id}-${member.roles.join(',')}`} member={member} />
                 ))}
                 {membersQuery.isError ? (
                   <TableRow>

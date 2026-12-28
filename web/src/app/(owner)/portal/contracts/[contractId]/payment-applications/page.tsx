@@ -1,8 +1,8 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -17,36 +17,10 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
-import type { CertificateSummary } from '@/lib/certificates';
+import { useContract } from '@/api/hooks/use-contracts';
+import { usePaymentApplications } from '@/api/hooks/use-payment-applications';
+import { ApiClientError } from '@/lib/api';
 import { formatRupiah } from '@/lib/format';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractHeader {
-  id: string;
-  number: string;
-  title: string;
-}
-
-interface OwnerApplicationSummary {
-  id: string;
-  number: string;
-  periodLabel: string;
-  periodSequence: number;
-  status: string;
-  currentRevisionNo: number;
-  updatedAt: string;
-  totals: {
-    claimedCumValue: number;
-    prevCertifiedCumValue: number;
-    claimedCurrentValue: number;
-  };
-  certificate: CertificateSummary | null;
-}
 
 const STATUS_LABELS: Record<string, string> = {
   CHANGES_REQUESTED: 'Diminta perubahan',
@@ -62,24 +36,13 @@ export default function OwnerPaymentApplicationsPage() {
     ? (params.contractId[0] ?? '')
     : params.contractId;
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractHeader>(`/api/v1/contracts/${contractId}`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const applicationsQuery = useQuery({
-    queryKey: ['payment-applications', contractId, 'owner'],
-    queryFn: () =>
-      apiFetch<OwnerApplicationSummary[]>(`/api/v1/contracts/${contractId}/payment-applications`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const applicationsQuery = usePaymentApplications(
+    contractId,
+    { owner: true },
+    { enabled: meQuery.isSuccess },
+  );
 
   if (meQuery.isLoading) {
     return (

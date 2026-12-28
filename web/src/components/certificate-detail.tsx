@@ -1,7 +1,7 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -17,27 +17,17 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { useCertificate } from '@/api/hooks/use-certificates';
+import { useContract } from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
 import {
   CERTIFICATE_KIND_LABELS,
   PAYMENT_STATUS_LABELS,
   documentStatusLabel,
-  type Certificate,
   type CertificateAdjustment,
 } from '@/lib/certificates';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
 import { AmountSummary } from './amount-summary';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractHeader {
-  id: string;
-  number: string;
-  title: string;
-}
 
 const ADJUSTMENT_CATEGORY_LABELS: Record<CertificateAdjustment['category'], string> = {
   CORRECTION: 'Koreksi',
@@ -69,23 +59,9 @@ export function CertificateDetail({
 }) {
   const basePath =
     variant === 'owner' ? `/portal/contracts/${contractId}` : `/contracts/${contractId}`;
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractHeader>(`/api/v1/contracts/${contractId}`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const certificateQuery = useQuery({
-    queryKey: ['certificate', certificateId],
-    queryFn: () => apiFetch<Certificate>(`/api/v1/certificates/${certificateId}`),
-    enabled: meQuery.isSuccess && certificateId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const certificateQuery = useCertificate(certificateId, { enabled: meQuery.isSuccess });
 
   if (meQuery.isLoading) {
     return (
@@ -172,14 +148,24 @@ export function CertificateDetail({
           Kontrak & versi
         </Button>
         {variant === 'contractor' ? (
-          <Button
-            component={Link}
-            href={`/contracts/${contractId}/advance-ledger`}
-            variant="outlined"
-            size="small"
-          >
-            Ledger DP
-          </Button>
+          <>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/advance-ledger`}
+              variant="outlined"
+              size="small"
+            >
+              Ledger DP
+            </Button>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/retention-ledger`}
+              variant="outlined"
+              size="small"
+            >
+              Ledger retensi
+            </Button>
+          </>
         ) : null}
         {certificate.applicationId ? (
           <Button
@@ -220,6 +206,16 @@ export function CertificateDetail({
             </Stack>
             <Stack spacing={0.75}>
               <InfoRow label="Invoice" value={certificate.invoiceNo ?? '—'} />
+              {certificate.kind === 'RETENTION_RELEASE' ? (
+                <InfoRow
+                  label="Pelepasan retensi"
+                  value={`${certificate.releaseMilestone ?? '—'} · ${
+                    certificate.releaseAmount !== null
+                      ? formatRupiah(certificate.releaseAmount)
+                      : '—'
+                  }`}
+                />
+              ) : null}
               <InfoRow
                 label="Nilai sertifikat (net payable)"
                 value={formatRupiah(certificate.netPayable)}
@@ -293,16 +289,28 @@ export function CertificateDetail({
             </Typography>
           </Stack>
           <AmountSummary
-            items={[
-              { label: 'Nilai pekerjaan periode', value: certificate.currentWorkValue },
-              { label: 'Pemulihan DP', value: certificate.advanceRecovery },
-              { label: 'Retensi ditahan', value: certificate.retentionWithheld },
-              { label: 'Adjustment DPP', value: certificate.adjustmentsInDpp },
-              { label: 'Invoice DPP', value: certificate.invoiceDpp },
-              { label: 'PPN', value: certificate.ppnAmount },
-              { label: 'PPh dipotong', value: certificate.pphDeducted },
-              { label: 'Adjustment post-tax', value: certificate.adjustmentsPostTax },
-            ]}
+            items={
+              certificate.kind === 'RETENTION_RELEASE'
+                ? [
+                    {
+                      label: 'Nilai pelepasan retensi',
+                      value: certificate.releaseAmount ?? certificate.invoiceDpp,
+                    },
+                    { label: 'Invoice DPP', value: certificate.invoiceDpp },
+                    { label: 'PPN', value: certificate.ppnAmount },
+                    { label: 'PPh dipotong', value: certificate.pphDeducted },
+                  ]
+                : [
+                    { label: 'Nilai pekerjaan periode', value: certificate.currentWorkValue },
+                    { label: 'Pemulihan DP', value: certificate.advanceRecovery },
+                    { label: 'Retensi ditahan', value: certificate.retentionWithheld },
+                    { label: 'Adjustment DPP', value: certificate.adjustmentsInDpp },
+                    { label: 'Invoice DPP', value: certificate.invoiceDpp },
+                    { label: 'PPN', value: certificate.ppnAmount },
+                    { label: 'PPh dipotong', value: certificate.pphDeducted },
+                    { label: 'Adjustment post-tax', value: certificate.adjustmentsPostTax },
+                  ]
+            }
             netPayable={certificate.netPayable}
             footnote={`PPN ditagihkan ke owner ${formatRupiah(
               certificate.ppnChargedToOwner,
@@ -316,48 +324,56 @@ export function CertificateDetail({
           <Typography variant="h3" component="h2" sx={{ mb: 1.5 }}>
             Baris sertifikat ({certificate.lines.length})
           </Typography>
-          <TableContainer>
-            <Table size="small" aria-label="Baris sertifikat">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Kode</TableCell>
-                  <TableCell>Uraian</TableCell>
-                  <TableCell>Satuan</TableCell>
-                  <TableCell align="right">Prev certified</TableCell>
-                  <TableCell align="right">Sertifikasi kumulatif</TableCell>
-                  <TableCell align="right">Nilai kumulatif</TableCell>
-                  <TableCell align="right">Nilai periode</TableCell>
-                  <TableCell>Catatan</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {certificate.lines.map((line) => (
-                  <TableRow key={line.id}>
-                    <TableCell sx={{ fontFamily: 'var(--font-mono)' }}>{line.code}</TableCell>
-                    <TableCell>{line.description}</TableCell>
-                    <TableCell>{line.unit ?? '—'}</TableCell>
-                    <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
-                      {line.measurementMode === 'QUANTITY'
-                        ? formatNumber(Number(line.prevCertifiedCumQty ?? '0'))
-                        : formatBasisPoints(line.prevCertifiedCumBp ?? 0)}
-                    </TableCell>
-                    <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
-                      {line.measurementMode === 'QUANTITY'
-                        ? formatNumber(Number(line.certifiedCumQty ?? '0'))
-                        : formatBasisPoints(line.certifiedCumBp ?? 0)}
-                    </TableCell>
-                    <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
-                      {formatRupiah(line.certifiedCumValue)}
-                    </TableCell>
-                    <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
-                      {formatRupiah(line.currentValue)}
-                    </TableCell>
-                    <TableCell>{line.note ?? '—'}</TableCell>
+          {certificate.lines.length === 0 ? (
+            <Typography color="text.secondary">
+              {certificate.kind === 'RETENTION_RELEASE'
+                ? 'Sertifikat pelepasan retensi tidak memiliki baris item SOV; nilai dilepas berasal dari ledger retensi.'
+                : 'Tidak ada baris pada sertifikat ini.'}
+            </Typography>
+          ) : (
+            <TableContainer>
+              <Table size="small" aria-label="Baris sertifikat">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Kode</TableCell>
+                    <TableCell>Uraian</TableCell>
+                    <TableCell>Satuan</TableCell>
+                    <TableCell align="right">Prev certified</TableCell>
+                    <TableCell align="right">Sertifikasi kumulatif</TableCell>
+                    <TableCell align="right">Nilai kumulatif</TableCell>
+                    <TableCell align="right">Nilai periode</TableCell>
+                    <TableCell>Catatan</TableCell>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
+                </TableHead>
+                <TableBody>
+                  {certificate.lines.map((line) => (
+                    <TableRow key={line.id}>
+                      <TableCell sx={{ fontFamily: 'var(--font-mono)' }}>{line.code}</TableCell>
+                      <TableCell>{line.description}</TableCell>
+                      <TableCell>{line.unit ?? '—'}</TableCell>
+                      <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
+                        {line.measurementMode === 'QUANTITY'
+                          ? formatNumber(Number(line.prevCertifiedCumQty ?? '0'))
+                          : formatBasisPoints(line.prevCertifiedCumBp ?? 0)}
+                      </TableCell>
+                      <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
+                        {line.measurementMode === 'QUANTITY'
+                          ? formatNumber(Number(line.certifiedCumQty ?? '0'))
+                          : formatBasisPoints(line.certifiedCumBp ?? 0)}
+                      </TableCell>
+                      <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
+                        {formatRupiah(line.certifiedCumValue)}
+                      </TableCell>
+                      <TableCell align="right" sx={{ fontFamily: 'var(--font-mono)' }}>
+                        {formatRupiah(line.currentValue)}
+                      </TableCell>
+                      <TableCell>{line.note ?? '—'}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          )}
         </Paper>
 
         <Paper sx={{ p: 2.5 }}>

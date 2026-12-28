@@ -1,8 +1,8 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState } from 'react';
 import Link from 'next/link';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -16,44 +16,16 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
+import {
+  useDecideApprovalStep,
+  usePendingApprovals,
+  type ApprovalRequest,
+  type ApprovalStep,
+} from '@/api/hooks/use-approvals';
+import { ApiClientError } from '@/lib/api';
 import { formatRupiah } from '@/lib/format';
 
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
 type Decision = 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT';
-
-interface ApprovalStep {
-  id: string;
-  stepNo: number;
-  requiredRole: 'PROJECT_MANAGER' | 'FINANCE_AR';
-  status: 'PENDING' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REJECTED' | 'SKIPPED';
-  decidedByUserId: string | null;
-  decidedAt: string | null;
-  comment: string | null;
-}
-
-interface ApprovalRequest {
-  id: string;
-  entityType: 'PAYMENT_APPLICATION' | 'CHANGE_ORDER';
-  entityId: string;
-  status: string;
-  currentStepNo: number;
-  revisionNo: number;
-  createdAt: string;
-  closedAt: string | null;
-  steps: ApprovalStep[];
-  entity: {
-    label: string;
-    title: string;
-    contractId: string | null;
-    contractNumber: string | null;
-    amount: number | null;
-  } | null;
-}
 
 interface DecisionDialogState {
   request: ApprovalRequest;
@@ -82,36 +54,17 @@ const DECISION_TITLES: Record<Decision, string> = {
 };
 
 export default function ApprovalsPage() {
-  const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<DecisionDialogState | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
+  const meQuery = useMe();
   const roles = meQuery.data?.activeOrganization?.roles ?? [];
   const canApprove = roles.includes('PROJECT_MANAGER') || roles.includes('FINANCE_AR');
-  const queueQuery = useQuery({
-    queryKey: ['approvals', 'pending'],
-    queryFn: () => apiFetch<ApprovalRequest[]>('/api/v1/approvals?status=pending'),
-    enabled: meQuery.isSuccess && canApprove,
-    retry: false,
-  });
+  const queueQuery = usePendingApprovals({ enabled: meQuery.isSuccess && canApprove });
 
-  const decideMutation = useMutation({
-    mutationFn: (current: DecisionDialogState) =>
-      apiFetch<ApprovalRequest>(
-        `/api/v1/approvals/${current.request.id}/steps/${current.stepNo}/decision`,
-        {
-          method: 'POST',
-          headers: { 'Idempotency-Key': createIdempotencyKey('approval') },
-          body: { decision: current.decision, comment: current.comment.trim() },
-        },
-      ),
-    onSuccess: async (updated) => {
+  const decideMutation = useDecideApprovalStep({
+    onSuccess: (updated) => {
       setDialog(null);
       setDialogError(null);
       const nextStep = updated.steps.find((step) => step.stepNo === updated.currentStepNo);
@@ -122,15 +75,11 @@ export default function ApprovalsPage() {
       } else {
         setNotice(`Approval ${updated.entity?.label ?? ''} ditutup: ${updated.status}.`);
       }
-      await queryClient.invalidateQueries({ queryKey: ['approvals', 'pending'] });
     },
-    onError: async (error) => {
-      const message =
-        error instanceof ApiClientError ? error.message : 'Keputusan tidak dapat disimpan.';
-      setDialogError(message);
-      if (error instanceof ApiClientError && error.code === 'APPROVAL_STALE') {
-        await queryClient.invalidateQueries({ queryKey: ['approvals', 'pending'] });
-      }
+    onError: (error) => {
+      setDialogError(
+        error instanceof ApiClientError ? error.message : 'Keputusan tidak dapat disimpan.',
+      );
     },
   });
 
@@ -387,7 +336,12 @@ export default function ApprovalsPage() {
                 }
                 onClick={() => {
                   setDialogError(null);
-                  decideMutation.mutate(dialog);
+                  decideMutation.mutate({
+                    requestId: dialog.request.id,
+                    stepNo: dialog.stepNo,
+                    decision: dialog.decision,
+                    comment: dialog.comment.trim(),
+                  });
                 }}
               >
                 {decideMutation.isPending ? 'Menyimpan…' : 'Kirim keputusan'}

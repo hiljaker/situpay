@@ -1,13 +1,17 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Box,
   Button,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Paper,
   Stack,
   Table,
@@ -18,8 +22,12 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
-import { CHANGE_ORDER_STATUS_LABELS, type ChangeOrder } from '@/lib/change-orders';
+import { useAdvanceLedger } from '@/api/hooks/use-advance-ledger';
+import { useChangeOrders } from '@/api/hooks/use-change-orders';
+import { useCloseContract, useContract, useContractVersionSov } from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
+import { describeApiDetails } from '@/lib/api-details';
+import { CHANGE_ORDER_STATUS_LABELS } from '@/lib/change-orders';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
 import {
   PRESET_LABELS,
@@ -32,77 +40,6 @@ import {
   bpToPercentInput,
   type ContractPolicy,
 } from '@/lib/policy';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractVersionResponse {
-  id: string;
-  versionNo: number;
-  contractSum: number;
-  policy: ContractPolicy;
-  sourceChangeOrderId: string | null;
-  effectiveDate: string;
-  approvedAt: string | null;
-  createdAt: string;
-}
-
-interface ContractResponse {
-  id: string;
-  projectId: string;
-  number: string;
-  title: string;
-  status: string;
-  baselineContractSum: number;
-  currentVersionNo: number;
-  currentVersionId: string | null;
-  startDate: string;
-  plannedCompletionDate: string;
-  defectLiabilityMonths: number;
-  activatedAt: string | null;
-  closedAt: string | null;
-  project: {
-    id: string;
-    code: string;
-    name: string;
-    ownerOrg: { id: string; name: string } | null;
-  };
-  versions: ContractVersionResponse[];
-}
-
-interface VersionSovItem {
-  id: string;
-  code: string;
-  description: string;
-  category: string | null;
-  measurementMode: 'QUANTITY' | 'WEIGHT';
-  unit: string | null;
-  quantity: string | null;
-  unitRate: string | null;
-  amount: number;
-  weightBp: number;
-  addedInVersionNo: number;
-  sourceChangeOrderId: string | null;
-  sortOrder: number;
-}
-
-interface AdvanceLedgerSummary {
-  contractId: string;
-  advanceAmount: number;
-  advanceRecovered: number;
-  balance: number;
-}
-
-interface VersionSovResponse {
-  contractId: string;
-  versionNo: number;
-  contractSum: number;
-  totalAmount: number;
-  itemCount: number;
-  items: VersionSovItem[];
-}
 
 function InfoRow({ label, value }: { label: string; value: string }) {
   return (
@@ -171,18 +108,12 @@ export function ContractViewer({
   variant: 'contractor' | 'owner';
 }) {
   const [selectedVersionNo, setSelectedVersionNo] = useState<number | null>(null);
+  const [closeDialogOpen, setCloseDialogOpen] = useState(false);
+  const [closeError, setCloseError] = useState<{ message: string; details: string[] } | null>(null);
+  const [closeNotice, setCloseNotice] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractResponse>(`/api/v1/contracts/${contractId}`),
-    enabled: contractId.length > 0 && meQuery.isSuccess,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
   const contract = contractQuery.data;
   useEffect(() => {
     if (contract && selectedVersionNo === null) {
@@ -191,24 +122,25 @@ export function ContractViewer({
   }, [contract, selectedVersionNo]);
 
   const versionNo = selectedVersionNo ?? contract?.currentVersionNo ?? 0;
-  const sovQuery = useQuery({
-    queryKey: ['contract-version-sov', contractId, versionNo],
-    queryFn: () =>
-      apiFetch<VersionSovResponse>(`/api/v1/contracts/${contractId}/versions/${versionNo}/sov`),
+  const sovQuery = useContractVersionSov(contractId, versionNo, {
     enabled: contract !== undefined,
-    retry: false,
   });
-  const ordersQuery = useQuery({
-    queryKey: ['change-orders', contractId],
-    queryFn: () => apiFetch<ChangeOrder[]>(`/api/v1/contracts/${contractId}/change-orders`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
+  const ordersQuery = useChangeOrders(contractId, { enabled: meQuery.isSuccess });
+  const advanceLedgerQuery = useAdvanceLedger(contractId, {
+    enabled: variant === 'contractor' && meQuery.isSuccess,
   });
-  const advanceLedgerQuery = useQuery({
-    queryKey: ['advance-ledger', contractId],
-    queryFn: () => apiFetch<AdvanceLedgerSummary>(`/api/v1/contracts/${contractId}/advance-ledger`),
-    enabled: variant === 'contractor' && meQuery.isSuccess && contractId.length > 0,
-    retry: false,
+  const closeContract = useCloseContract(contractId, {
+    onSuccess: (updated) => {
+      setCloseDialogOpen(false);
+      setCloseError(null);
+      setCloseNotice(`Kontrak ${updated.number} ditutup (CLOSED).`);
+    },
+    onError: (error) => {
+      setCloseError({
+        message: error instanceof ApiClientError ? error.message : 'Kontrak tidak dapat ditutup.',
+        details: describeApiDetails(error instanceof ApiClientError ? error.details : undefined),
+      });
+    },
   });
 
   if (meQuery.isLoading) {
@@ -252,6 +184,9 @@ export function ContractViewer({
     contract.versions.find((version) => version.versionNo === versionNo) ??
     contract.versions[contract.versions.length - 1];
   const orders = ordersQuery.data ?? [];
+  const roles = meQuery.data?.activeOrganization?.roles ?? [];
+  const canClose =
+    variant === 'contractor' && contract.status === 'ACTIVE' && roles.includes('CONTRACTOR_ADMIN');
   const findSourceOrder = (orderId: string | null) =>
     orderId === null ? null : (orders.find((order) => order.id === orderId) ?? null);
   const selectedSourceOrder = selectedVersion
@@ -282,6 +217,11 @@ export function ContractViewer({
         Proyek {contract.project.code} · {contract.project.name}
         {contract.project.ownerOrg ? ` · owner ${contract.project.ownerOrg.name}` : ''}
       </Typography>
+      {closeNotice ? (
+        <Alert severity="success" sx={{ mb: 2 }}>
+          {closeNotice}
+        </Alert>
+      ) : null}
 
       <Stack direction="row" spacing={1} sx={{ mb: 3, flexWrap: 'wrap' }}>
         {variant === 'owner' ? (
@@ -304,6 +244,14 @@ export function ContractViewer({
               size="small"
             >
               Sertifikat
+            </Button>
+            <Button
+              component={Link}
+              href={`/portal/contracts/${contractId}/handover-events`}
+              variant="outlined"
+              size="small"
+            >
+              PHO/FHO
             </Button>
           </>
         ) : contract.status === 'DRAFT' ? (
@@ -371,6 +319,14 @@ export function ContractViewer({
             </Button>
             <Button
               component={Link}
+              href={`/contracts/${contractId}/retention-ledger`}
+              variant="outlined"
+              size="small"
+            >
+              Ledger retensi
+            </Button>
+            <Button
+              component={Link}
               href={`/contracts/${contractId}/payment-applications`}
               variant="outlined"
               size="small"
@@ -393,6 +349,43 @@ export function ContractViewer({
             >
               Sertifikat
             </Button>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/handover-events`}
+              variant="outlined"
+              size="small"
+            >
+              PHO/FHO
+            </Button>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/payments`}
+              variant="outlined"
+              size="small"
+            >
+              Pembayaran
+            </Button>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/receivables`}
+              variant="outlined"
+              size="small"
+            >
+              Piutang & aging
+            </Button>
+            {canClose ? (
+              <Button
+                variant="outlined"
+                color="error"
+                size="small"
+                onClick={() => {
+                  setCloseError(null);
+                  setCloseDialogOpen(true);
+                }}
+              >
+                Tutup kontrak
+              </Button>
+            ) : null}
           </>
         ) : null}
       </Stack>
@@ -684,6 +677,73 @@ export function ContractViewer({
           </TableContainer>
         ) : null}
       </Paper>
+      <Dialog
+        open={closeDialogOpen}
+        onClose={() => {
+          if (!closeContract.isPending) {
+            setCloseDialogOpen(false);
+            setCloseError(null);
+          }
+        }}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>Tutup kontrak {contract.number}</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            {closeError ? (
+              <Alert severity="error">
+                {closeError.message}
+                {closeError.details.length > 0 ? (
+                  <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5 }}>
+                    {closeError.details.map((detail, index) => (
+                      <li key={`${detail}-${index}`}>{detail}</li>
+                    ))}
+                  </Box>
+                ) : null}
+              </Alert>
+            ) : null}
+            <Alert severity="warning">
+              Penutupan kontrak bersifat final: status kontrak menjadi CLOSED. Setelah ditutup,
+              periode dan pengajuan pembayaran baru ditolak; piutang yang masih outstanding tetap
+              dapat dibaca pada laporan aging.
+            </Alert>
+            <Box>
+              <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+                Prasyarat penutupan (CT-19)
+              </Typography>
+              <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                <li>Event FHO sudah dikonfirmasi owner.</li>
+                <li>Semua periode termin berstatus CLOSED.</li>
+                <li>Tidak ada pengajuan pembayaran yang masih berjalan.</li>
+                <li>Saldo retensi sudah 0 (retensi sudah dilepas seluruhnya).</li>
+              </Box>
+            </Box>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              setCloseDialogOpen(false);
+              setCloseError(null);
+            }}
+            disabled={closeContract.isPending}
+          >
+            Batal
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            disabled={closeContract.isPending}
+            onClick={() => {
+              setCloseError(null);
+              closeContract.mutate();
+            }}
+          >
+            {closeContract.isPending ? 'Menutup…' : 'Tutup kontrak'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

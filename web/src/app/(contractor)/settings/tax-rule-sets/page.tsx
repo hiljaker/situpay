@@ -1,8 +1,8 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState } from 'react';
 import Link from 'next/link';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -22,33 +22,10 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { useSaveTaxRuleSet, useTaxRuleSets, type TaxRuleSet } from '@/api/hooks/use-tax-rule-sets';
+import { ApiClientError } from '@/lib/api';
 import { formatBasisPoints } from '@/lib/format';
 import { bpToPercentInput, percentInputToBp } from '@/lib/policy';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface TaxRuleSet {
-  id: string;
-  code: string;
-  name: string;
-  effectiveFrom: string;
-  effectiveTo: string | null;
-  ppnRateBp: number;
-  ppnDppFactorNum: number;
-  ppnDppFactorDen: number;
-  pphRatesBp: {
-    SMALL_SBU: number;
-    OTHER_SBU: number;
-    NO_SBU: number;
-    INTEGRATED_SBU: number;
-  };
-  notes: string | null;
-  sourceUrl: string | null;
-}
 
 interface RuleSetForm {
   code: string;
@@ -140,7 +117,6 @@ function parseInteger(value: string): number | null {
 }
 
 export default function TaxRuleSetsPage() {
-  const queryClient = useQueryClient();
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [editorErrors, setEditorErrors] = useState<string[]>([]);
   const [editorApiError, setEditorApiError] = useState<{
@@ -149,104 +125,18 @@ export default function TaxRuleSetsPage() {
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
+  const meQuery = useMe();
   const roles = meQuery.data?.activeOrganization?.roles ?? [];
   const canRead = roles.includes('CONTRACTOR_ADMIN') || roles.includes('FINANCE_AR');
   const canWrite = roles.includes('CONTRACTOR_ADMIN');
-  const ruleSetsQuery = useQuery({
-    queryKey: ['tax-rule-sets'],
-    queryFn: () => apiFetch<TaxRuleSet[]>('/api/v1/tax-rule-sets'),
-    enabled: meQuery.isSuccess && canRead,
-    retry: false,
-  });
+  const ruleSetsQuery = useTaxRuleSets({ enabled: meQuery.isSuccess && canRead });
 
-  const saveMutation = useMutation({
-    mutationFn: (current: EditorState) => {
-      const form = current.form;
-      const errors: string[] = [];
-      const ppnRateBp = percentInputToBp(form.ppnRatePercent);
-      const pphSmall = percentInputToBp(form.pphSmallPercent);
-      const pphOther = percentInputToBp(form.pphOtherPercent);
-      const pphNoSbu = percentInputToBp(form.pphNoSbuPercent);
-      const pphIntegrated = percentInputToBp(form.pphIntegratedPercent);
-      const factorNum = parseInteger(form.ppnDppFactorNum);
-      const factorDen = parseInteger(form.ppnDppFactorDen);
-      if (form.name.trim().length < 2) {
-        errors.push('Nama rule set minimal 2 karakter');
-      }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(form.effectiveFrom.trim())) {
-        errors.push('Tanggal berlaku harus YYYY-MM-DD');
-      }
-      if (
-        form.effectiveTo.trim().length > 0 &&
-        !/^\d{4}-\d{2}-\d{2}$/.test(form.effectiveTo.trim())
-      ) {
-        errors.push('Tanggal akhir berlaku harus YYYY-MM-DD atau kosong');
-      }
-      if (ppnRateBp === null || ppnRateBp > 10_000) {
-        errors.push('Tarif PPN harus 0–100% dengan maksimal 2 desimal');
-      }
-      if (factorNum === null || factorDen === null || factorDen === 0) {
-        errors.push('Faktor DPP harus bilangan bulat (penyebut > 0)');
-      }
-      if (pphSmall === null || pphOther === null || pphNoSbu === null || pphIntegrated === null) {
-        errors.push('Tarif PPh harus persen 0–100 dengan maksimal 2 desimal');
-      }
-      if (current.mode === 'create' && !/^[A-Z0-9_]{3,64}$/.test(form.code.trim())) {
-        errors.push('Kode harus huruf besar, angka, underscore (3–64 karakter)');
-      }
-      if (
-        errors.length > 0 ||
-        ppnRateBp === null ||
-        pphSmall === null ||
-        pphOther === null ||
-        pphNoSbu === null ||
-        pphIntegrated === null ||
-        factorNum === null ||
-        factorDen === null
-      ) {
-        setEditorErrors(errors);
-        setEditorApiError(null);
-        return Promise.reject(new Error(errors.join('\n')));
-      }
-      setEditorErrors([]);
-      const body = {
-        name: form.name.trim(),
-        effectiveFrom: form.effectiveFrom.trim(),
-        effectiveTo: form.effectiveTo.trim().length > 0 ? form.effectiveTo.trim() : null,
-        ppnRateBp,
-        ppnDppFactorNum: factorNum,
-        ppnDppFactorDen: factorDen,
-        pphRatesBp: {
-          SMALL_SBU: pphSmall,
-          OTHER_SBU: pphOther,
-          NO_SBU: pphNoSbu,
-          INTEGRATED_SBU: pphIntegrated,
-        },
-        notes: form.notes.trim(),
-        ...(form.sourceUrl.trim().length > 0 ? { sourceUrl: form.sourceUrl.trim() } : {}),
-      };
-      if (current.mode === 'create') {
-        return apiFetch<TaxRuleSet>('/api/v1/tax-rule-sets', {
-          method: 'POST',
-          body: { ...body, code: form.code.trim() },
-        });
-      }
-      return apiFetch<TaxRuleSet>(`/api/v1/tax-rule-sets/${current.ruleSetId ?? ''}`, {
-        method: 'PATCH',
-        body,
-      });
-    },
-    onSuccess: async (saved) => {
+  const saveMutation = useSaveTaxRuleSet({
+    onSuccess: (saved) => {
       setEditor(null);
       setEditorErrors([]);
       setEditorApiError(null);
       setNotice(`Tax rule set ${saved.code} tersimpan.`);
-      await queryClient.invalidateQueries({ queryKey: ['tax-rule-sets'] });
     },
     onError: (error) => {
       if (error instanceof ApiClientError) {
@@ -259,6 +149,81 @@ export default function TaxRuleSetsPage() {
       }
     },
   });
+
+  function handleSave() {
+    if (!editor) {
+      return;
+    }
+    const form = editor.form;
+    const errors: string[] = [];
+    const ppnRateBp = percentInputToBp(form.ppnRatePercent);
+    const pphSmall = percentInputToBp(form.pphSmallPercent);
+    const pphOther = percentInputToBp(form.pphOtherPercent);
+    const pphNoSbu = percentInputToBp(form.pphNoSbuPercent);
+    const pphIntegrated = percentInputToBp(form.pphIntegratedPercent);
+    const factorNum = parseInteger(form.ppnDppFactorNum);
+    const factorDen = parseInteger(form.ppnDppFactorDen);
+    if (form.name.trim().length < 2) {
+      errors.push('Nama rule set minimal 2 karakter');
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(form.effectiveFrom.trim())) {
+      errors.push('Tanggal berlaku harus YYYY-MM-DD');
+    }
+    if (
+      form.effectiveTo.trim().length > 0 &&
+      !/^\d{4}-\d{2}-\d{2}$/.test(form.effectiveTo.trim())
+    ) {
+      errors.push('Tanggal akhir berlaku harus YYYY-MM-DD atau kosong');
+    }
+    if (ppnRateBp === null || ppnRateBp > 10_000) {
+      errors.push('Tarif PPN harus 0–100% dengan maksimal 2 desimal');
+    }
+    if (factorNum === null || factorDen === null || factorDen === 0) {
+      errors.push('Faktor DPP harus bilangan bulat (penyebut > 0)');
+    }
+    if (pphSmall === null || pphOther === null || pphNoSbu === null || pphIntegrated === null) {
+      errors.push('Tarif PPh harus persen 0–100 dengan maksimal 2 desimal');
+    }
+    if (editor.mode === 'create' && !/^[A-Z0-9_]{3,64}$/.test(form.code.trim())) {
+      errors.push('Kode harus huruf besar, angka, underscore (3–64 karakter)');
+    }
+    if (
+      errors.length > 0 ||
+      ppnRateBp === null ||
+      pphSmall === null ||
+      pphOther === null ||
+      pphNoSbu === null ||
+      pphIntegrated === null ||
+      factorNum === null ||
+      factorDen === null
+    ) {
+      setEditorErrors(errors);
+      setEditorApiError(null);
+      return;
+    }
+    setEditorErrors([]);
+    const body = {
+      name: form.name.trim(),
+      effectiveFrom: form.effectiveFrom.trim(),
+      effectiveTo: form.effectiveTo.trim().length > 0 ? form.effectiveTo.trim() : null,
+      ppnRateBp,
+      ppnDppFactorNum: factorNum,
+      ppnDppFactorDen: factorDen,
+      pphRatesBp: {
+        SMALL_SBU: pphSmall,
+        OTHER_SBU: pphOther,
+        NO_SBU: pphNoSbu,
+        INTEGRATED_SBU: pphIntegrated,
+      },
+      notes: form.notes.trim(),
+      ...(form.sourceUrl.trim().length > 0 ? { sourceUrl: form.sourceUrl.trim() } : {}),
+    };
+    saveMutation.mutate(
+      editor.mode === 'create'
+        ? { ruleSetId: null, code: form.code.trim(), body }
+        : { ruleSetId: editor.ruleSetId, body },
+    );
+  }
 
   if (meQuery.isLoading) {
     return (
@@ -621,7 +586,7 @@ export default function TaxRuleSetsPage() {
                 onClick={() => {
                   setEditorErrors([]);
                   setEditorApiError(null);
-                  saveMutation.mutate(editor);
+                  handleSave();
                 }}
                 disabled={saveMutation.isPending}
               >
