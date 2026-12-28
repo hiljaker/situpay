@@ -17,6 +17,7 @@ tags:
   - name: Auth
   - name: Organizations
   - name: Invitations
+  - name: Audit
 paths:
   /healthz:
     get:
@@ -305,6 +306,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Origin'
         - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -402,6 +404,70 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/audit-events:
+    get:
+      tags: [Audit]
+      operationId: listAuditEvents
+      parameters:
+        - name: entityType
+          in: query
+          schema:
+            type: string
+        - name: entityId
+          in: query
+          schema:
+            type: string
+        - name: actorUserId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Audit trail append-only milik organisasi aktif
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEventView'
+                  nextCursor:
+                    type: [string, 'null']
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 components:
   securitySchemes:
     cookieAuth:
@@ -425,6 +491,15 @@ components:
       schema:
         type: string
         enum: [situpay-web]
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Kunci idempotensi unik per user+method+path (16–128 karakter); retry dengan key sama mengembalikan respons yang sama.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
     MembershipId:
       name: membershipId
       in: path
@@ -470,6 +545,49 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
   schemas:
+    AuditEventView:
+      type: object
+      required:
+        [
+          id,
+          occurredAt,
+          organizationId,
+          actorUserId,
+          actorRoles,
+          entityType,
+          entityId,
+          action,
+          requestId,
+          summary,
+          metadata,
+        ]
+      properties:
+        id:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+        organizationId:
+          type: [string, 'null']
+        actorUserId:
+          type: [string, 'null']
+        actorRoles:
+          type: array
+          items:
+            type: string
+        entityType:
+          type: string
+        entityId:
+          type: string
+        action:
+          type: string
+        requestId:
+          type: [string, 'null']
+        summary:
+          type: string
+        metadata:
+          type: [object, 'null']
+          additionalProperties: true
     HealthResponse:
       type: object
       required: [status]

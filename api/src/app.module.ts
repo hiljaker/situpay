@@ -6,6 +6,7 @@ import { CsrfGuard } from './platform/http/csrf.guard';
 import { HttpPlatformModule } from './platform/http/http-platform.module';
 import { PrismaModule } from './platform/prisma/prisma.module';
 import { HealthController } from './health.controller';
+import { AuditModule } from './modules/audit/audit.module';
 import { IdentityModule } from './modules/identity/auth.module';
 import { InvitationsModule } from './modules/invitations/invitations.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
@@ -19,6 +20,7 @@ import { OrganizationsModule } from './modules/organizations/organizations.modul
     }),
     HttpPlatformModule,
     PrismaModule,
+    AuditModule,
     IdentityModule,
     OrganizationsModule,
     InvitationsModule,

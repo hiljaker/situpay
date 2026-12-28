@@ -4,6 +4,7 @@ import type { InvitationStatus, OrganizationType, OrgRole, Prisma } from '@prism
 import { ApiError } from '../../platform/http/api-error';
 import { MailService } from '../../platform/mail/mail.service';
 import { PrismaService } from '../../platform/prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { PasswordService } from '../../platform/security/password.service';
 import { generateOpaqueToken, sha256Hex } from '../../platform/security/token';
 import type { AuthContext, MeResponse } from '../identity/auth.types';
@@ -38,6 +39,7 @@ export class InvitationsService {
     private readonly config: ConfigService,
     private readonly mail: MailService,
     private readonly passwords: PasswordService,
+    private readonly audit: AuditService,
   ) {}
 
   async create(
@@ -123,6 +125,15 @@ export class InvitationsService {
       role: dto.role,
     });
 
+    await this.audit.record({
+      auth,
+      entityType: 'Invitation',
+      entityId: invitation.id,
+      action: 'invitation.created',
+      summary: `Undangan owner dibuat untuk proyek ${project.name}`,
+      metadata: { role: dto.role, projectId: project.id, ownerOrgId: resolved.id },
+    });
+
     return { invitation: this.toSummary(invitation), inviteUrl };
   }
 
@@ -148,6 +159,13 @@ export class InvitationsService {
     await this.prisma.invitation.update({
       where: { id: invitation.id },
       data: { status: 'REVOKED', revokedAt: new Date() },
+    });
+    await this.audit.record({
+      auth,
+      entityType: 'Invitation',
+      entityId: invitation.id,
+      action: 'invitation.revoked',
+      summary: 'Undangan owner dicabut',
     });
   }
 
@@ -235,6 +253,17 @@ export class InvitationsService {
           expiresAt: new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000),
         },
       });
+      await this.audit.record({
+        organizationId: invitation.ownerOrgId,
+        actorUserId: userId,
+        actorOrgId: invitation.ownerOrgId,
+        actorRoles: [invitation.role],
+        entityType: 'Invitation',
+        entityId: invitation.id,
+        action: 'invitation.accepted',
+        summary: 'Undangan owner diterima',
+        metadata: { projectId: invitation.projectId, role: invitation.role },
+      });
       return {
         me: await this.buildMe(userId, invitation.ownerOrgId),
         cookieToken,
@@ -266,6 +295,17 @@ export class InvitationsService {
       });
     }
 
+    await this.audit.record({
+      organizationId: invitation.ownerOrgId,
+      actorUserId: userId,
+      actorOrgId: invitation.ownerOrgId,
+      actorRoles: [invitation.role],
+      entityType: 'Invitation',
+      entityId: invitation.id,
+      action: 'invitation.accepted',
+      summary: 'Undangan owner diterima',
+      metadata: { projectId: invitation.projectId, role: invitation.role },
+    });
     return { me: await this.buildMe(userId, invitation.ownerOrgId) };
   }
 

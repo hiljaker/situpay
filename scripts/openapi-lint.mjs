@@ -24,6 +24,7 @@ const requiredOperations = [
   'delete /api/v1/invitations/{invitationId}',
   'get /api/v1/invitations/{token}/preview',
   'post /api/v1/invitations/accept',
+  'get /api/v1/audit-events',
 ];
 
 const httpMethods = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);

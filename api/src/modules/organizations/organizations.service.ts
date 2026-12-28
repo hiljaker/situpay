@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { OrganizationType, OrgRole } from '@prisma/client';
 import { ApiError } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../identity/auth.types';
 import { rolesForOrganizationType } from '../identity/roles.decorator';
 import type { UpdateMemberRolesDto, UpdateOrganizationDto } from './dto/organizations.dto';
@@ -24,7 +25,10 @@ export interface OrganizationMember {
 
 @Injectable()
 export class OrganizationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   async getCurrent(auth: AuthContext): Promise<OrganizationProfile> {
     const organization = await this.prisma.organization.findUniqueOrThrow({
@@ -48,6 +52,14 @@ export class OrganizationsService {
         ...(dto.address !== undefined ? { address: dto.address.trim() || null } : {}),
         ...(dto.taxId !== undefined ? { taxId: dto.taxId.trim() || null } : {}),
       },
+    });
+    await this.audit.record({
+      auth,
+      entityType: 'Organization',
+      entityId: organization.id,
+      action: 'organization.updated',
+      summary: 'Profil organisasi diperbarui',
+      metadata: { fields: Object.keys(dto) },
     });
     return {
       id: organization.id,
@@ -110,6 +122,15 @@ export class OrganizationsService {
       }),
     ]);
 
+    await this.audit.record({
+      auth,
+      entityType: 'Membership',
+      entityId: membership.id,
+      action: 'member.roles_updated',
+      summary: 'Role anggota diperbarui',
+      metadata: { userId: membership.userId, roles },
+    });
+
     return this.toMember({
       ...membership,
       roles: roles.map((role) => ({ membershipId: membership.id, role })),
@@ -133,6 +154,14 @@ export class OrganizationsService {
     }
 
     await this.prisma.membership.delete({ where: { id: membership.id } });
+    await this.audit.record({
+      auth,
+      entityType: 'Membership',
+      entityId: membership.id,
+      action: 'member.removed',
+      summary: 'Anggota dilepas dari organisasi',
+      metadata: { userId: membership.userId },
+    });
   }
 
   private async assertAnotherAdminExists(

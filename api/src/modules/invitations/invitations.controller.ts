@@ -18,6 +18,7 @@ import { SESSION_COOKIE, sessionCookieOptions } from '../identity/cookies';
 import { Roles } from '../identity/roles.decorator';
 import { RolesGuard } from '../identity/roles.guard';
 import { SessionAuthGuard } from '../identity/session-auth.guard';
+import { Idempotent } from '../../platform/http/idempotency.interceptor';
 import { AcceptInvitationDto, CreateInvitationDto } from './dto/invitations.dto';
 import { InvitationsService } from './invitations.service';
 import type { InvitationPreview, InvitationSummary } from './invitations.service';
@@ -30,6 +31,7 @@ export class InvitationsController {
   ) {}
 
   @Post()
+  @Idempotent()
   @UseGuards(SessionAuthGuard, RolesGuard)
   @Roles('CONTRACTOR_ADMIN', 'PROJECT_MANAGER')
   create(
