@@ -22,6 +22,8 @@ export const envSchema = z.object({
   WEB_ORIGINS: csvOrigins,
   WEB_URL: z.string().url().default('http://localhost:3000'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL wajib diisi'),
+  SESSION_SECRET: z.string().min(32, 'SESSION_SECRET minimal 32 karakter'),
+  SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
   COOKIE_SECURE: booleanString,
   COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
 });
