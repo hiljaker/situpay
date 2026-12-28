@@ -324,6 +324,14 @@ export function ContractViewer({
             </Button>
             <Button
               component={Link}
+              href={`/contracts/${contractId}/position`}
+              variant="outlined"
+              size="small"
+            >
+              Posisi & underbilling
+            </Button>
+            <Button
+              component={Link}
               href={`/contracts/${contractId}/change-orders`}
               variant="outlined"
               size="small"

@@ -331,6 +331,29 @@ enum PaymentCertificateKind {
   RETENTION_RELEASE
 }
 
+
+enum RetentionEntryType {
+  WITHHELD
+  RELEASED
+}
+
+enum PaymentMethod {
+  BANK_TRANSFER
+  CHEQUE
+  CASH
+  OTHER
+}
+
+enum PaymentStatus {
+  ACTIVE
+  VOID
+}
+
+enum AllocationDirection {
+  ALLOCATE
+  REVERSE
+}
+
 model Contract {
   id                      String                @id @default(uuid()) @db.Uuid
   projectId               String                @map("project_id") @db.Uuid
@@ -360,6 +383,8 @@ model Contract {
   billingPeriods          BillingPeriod[]
   progressMeasurements    ProgressMeasurement[]
   paymentCertificates     PaymentCertificate[]
+  retentionEntries        RetentionLedgerEntry[]
+  payments                Payment[]
 
   @@unique([contractorOrgId, number])
   @@index([projectId])
@@ -402,6 +427,7 @@ model SovItem {
   contract            Contract        @relation(fields: [contractId], references: [id], onDelete: Cascade)
   measurementLines    ProgressMeasurementLine[]
   certificateLines    CertificateLine[]
+  applicationLines    ApplicationLine[]
 
   @@unique([contractId, code])
   @@map("sov_items")
@@ -572,6 +598,7 @@ model PaymentApplicationRevision {
   application       PaymentApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   contractVersion   ContractVersion    @relation(fields: [contractVersionId], references: [id], onDelete: Restrict)
   measurement       ProgressMeasurement @relation(fields: [measurementId], references: [id], onDelete: Restrict)
+  lines             ApplicationLine[]
 
   @@unique([applicationId, revisionNo])
   @@map("payment_application_revisions")
@@ -646,9 +673,11 @@ model PaymentCertificate {
   kind              PaymentCertificateKind @default(PROGRESS)
   certificateNo     String                 @map("certificate_no") @db.VarChar(80)
   issueDate         DateTime               @map("issue_date") @db.Date
+  netPayable        BigInt                 @default(0) @map("net_payable")
   createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   contract          Contract               @relation(fields: [contractId], references: [id], onDelete: Cascade)
   lines             CertificateLine[]
+  allocations       PaymentAllocation[]
 
   @@unique([contractId, certificateNo])
   @@index([contractId, kind, issueDate])
@@ -667,4 +696,72 @@ model CertificateLine {
 
   @@unique([certificateId, sovItemId])
   @@map("certificate_lines")
+}
+
+model ApplicationLine {
+  id                     String                    @id @default(uuid()) @db.Uuid
+  revisionId             String                    @map("revision_id") @db.Uuid
+  sovItemId              String                    @map("sov_item_id") @db.Uuid
+  claimedCumQty          Decimal?                  @map("claimed_cum_qty") @db.Decimal(18, 4)
+  claimedCumBp           Int?                      @map("claimed_cum_bp")
+  claimedCumValue        BigInt                    @default(0) @map("claimed_cum_value")
+  prevCertifiedCumQty    Decimal?                  @map("prev_certified_cum_qty") @db.Decimal(18, 4)
+  prevCertifiedCumBp     Int?                      @map("prev_certified_cum_bp")
+  prevCertifiedCumValue  BigInt                    @default(0) @map("prev_certified_cum_value")
+  sortOrder              Int                       @default(0) @map("sort_order")
+  revision               PaymentApplicationRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+  sovItem                SovItem                   @relation(fields: [sovItemId], references: [id], onDelete: Restrict)
+
+  @@unique([revisionId, sovItemId])
+  @@map("application_lines")
+}
+
+model RetentionLedgerEntry {
+  id              String             @id @default(uuid()) @db.Uuid
+  contractId      String             @map("contract_id") @db.Uuid
+  entryType       RetentionEntryType @map("entry_type")
+  amount          BigInt
+  certificateId   String?            @map("certificate_id") @db.Uuid
+  occurredAt      DateTime           @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  createdByUserId String?            @map("created_by_user_id") @db.Uuid
+  contract        Contract           @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@index([contractId])
+  @@map("retention_ledger_entries")
+}
+
+model Payment {
+  id               String          @id @default(uuid()) @db.Uuid
+  contractId       String          @map("contract_id") @db.Uuid
+  amount           BigInt
+  paidAt           DateTime        @map("paid_at") @db.Date
+  reference        String          @db.VarChar(100)
+  method           PaymentMethod
+  note             String?         @db.VarChar(500)
+  status           PaymentStatus   @default(ACTIVE)
+  recordedByUserId String?         @map("recorded_by_user_id") @db.Uuid
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  contract         Contract        @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  allocations      PaymentAllocation[]
+
+  @@index([contractId, paidAt])
+  @@map("payments")
+}
+
+model PaymentAllocation {
+  id                   String              @id @default(uuid()) @db.Uuid
+  paymentId            String              @map("payment_id") @db.Uuid
+  certificateId        String              @map("certificate_id") @db.Uuid
+  direction            AllocationDirection
+  amount               BigInt
+  reversesAllocationId String?             @unique @map("reverses_allocation_id") @db.Uuid
+  reversalReason       String?             @map("reversal_reason") @db.Text
+  allocatedByUserId    String?             @map("allocated_by_user_id") @db.Uuid
+  allocatedAt          DateTime            @default(now()) @map("allocated_at") @db.Timestamptz(6)
+  payment              Payment             @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  certificate          PaymentCertificate  @relation(fields: [certificateId], references: [id], onDelete: Restrict)
+
+  @@index([certificateId])
+  @@index([paymentId])
+  @@map("payment_allocations")
 }

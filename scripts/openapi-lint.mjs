@@ -30,6 +30,8 @@ const requiredOperations = [
   'get /api/v1/projects/{projectId}',
   'patch /api/v1/projects/{projectId}',
   'post /api/v1/projects/{projectId}/contracts',
+  'get /api/v1/contracts/{contractId}/position',
+  'get /api/v1/contracts/{contractId}/reports/underbilling',
   'post /api/v1/contracts/{contractId}/periods',
   'get /api/v1/contracts/{contractId}/periods',
   'post /api/v1/periods/{periodId}/measurements',
