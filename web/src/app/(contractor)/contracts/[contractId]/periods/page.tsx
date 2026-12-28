@@ -435,39 +435,44 @@ export default function BillingPeriodsPage() {
                           : ''}
                       </TableCell>
                       <TableCell align="right">
-                        {canManage && period.status === 'OPEN' ? (
-                          <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-                            <Button
-                              size="small"
-                              onClick={() => {
-                                setEditError(null);
-                                setEdit({
-                                  period,
-                                  label: period.label,
-                                  startDate: period.startDate,
-                                  endDate: period.endDate,
-                                  cutoffDate: period.cutoffDate,
-                                });
-                              }}
-                            >
-                              Ubah
-                            </Button>
-                            <Button
-                              size="small"
-                              color="error"
-                              onClick={() => {
-                                setCloseError(null);
-                                setClosing(period);
-                              }}
-                            >
-                              Tutup periode
-                            </Button>
-                          </Stack>
-                        ) : (
-                          <Typography variant="body2" color="text.secondary">
-                            Terkunci
-                          </Typography>
-                        )}
+                        <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
+                          <Button
+                            component={Link}
+                            href={`/contracts/${contractId}/periods/${period.id}`}
+                            size="small"
+                          >
+                            Buka
+                          </Button>
+                          {canManage && period.status === 'OPEN' ? (
+                            <>
+                              <Button
+                                size="small"
+                                onClick={() => {
+                                  setEditError(null);
+                                  setEdit({
+                                    period,
+                                    label: period.label,
+                                    startDate: period.startDate,
+                                    endDate: period.endDate,
+                                    cutoffDate: period.cutoffDate,
+                                  });
+                                }}
+                              >
+                                Ubah
+                              </Button>
+                              <Button
+                                size="small"
+                                color="error"
+                                onClick={() => {
+                                  setCloseError(null);
+                                  setClosing(period);
+                                }}
+                              >
+                                Tutup periode
+                              </Button>
+                            </>
+                          ) : null}
+                        </Stack>
                       </TableCell>
                     </TableRow>
                   ))}

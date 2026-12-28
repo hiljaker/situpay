@@ -331,6 +331,18 @@ export class PeriodsService {
         });
       }
 
+      const draftMeasurements = await tx.progressMeasurement.findMany({
+        where: { periodId: period.id, status: 'DRAFT' },
+        select: { id: true, revisionNo: true },
+      });
+      for (const measurement of draftMeasurements) {
+        blockers.push({
+          reason: 'draft_measurement',
+          measurementId: measurement.id,
+          revisionNo: measurement.revisionNo,
+        });
+      }
+
       const pendingJobs = await tx.job.findMany({
         where: { status: 'PENDING', type: 'DOCUMENT_RENDER' },
         select: { id: true, payload: true },

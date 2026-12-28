@@ -1063,6 +1063,129 @@ paths:
                   $ref: '#/components/schemas/BillingPeriodView'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/periods/{periodId}/measurements:
+    post:
+      tags: [Billing]
+      operationId: createMeasurement
+      parameters:
+        - $ref: '#/components/parameters/PeriodId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 2000
+                contractVersionId:
+                  type: string
+                  format: uuid
+                  description: Default versi kontrak aktif
+      responses:
+        '201':
+          description: Draft revisi pengukuran dibuat; baris diprefill dari CONFIRMED sebelumnya atau 0
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeasurementView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: PERIOD_CLOSED atau MEASUREMENT_DRAFT_EXISTS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    get:
+      tags: [Billing]
+      operationId: listMeasurements
+      parameters:
+        - $ref: '#/components/parameters/PeriodId'
+      responses:
+        '200':
+          description: Daftar revisi pengukuran pada periode (hanya kontraktor)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MeasurementView'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/measurements/{measurementId}:
+    get:
+      tags: [Billing]
+      operationId: getMeasurement
+      parameters:
+        - $ref: '#/components/parameters/MeasurementId'
+      responses:
+        '200':
+          description: Detail pengukuran beserta baris kumulatif dan earned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeasurementView'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/measurements/{measurementId}/lines:
+    put:
+      tags: [Billing]
+      operationId: updateMeasurementLines
+      parameters:
+        - $ref: '#/components/parameters/MeasurementId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lines]
+              properties:
+                lines:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [sovItemId]
+                    properties:
+                      sovItemId:
+                        type: string
+                        format: uuid
+                      cumQty:
+                        type: string
+                        description: Wajib untuk QUANTITY; desimal 0..kapasitas maks. 4 desimal
+                      cumPercentBp:
+                        type: integer
+                        description: Wajib untuk WEIGHT; 0..10000 basis poin
+      responses:
+        '200':
+          description: Baris draft diperbarui; earned dihitung half-up per baris
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeasurementView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: MEASUREMENT_VALUE_INVALID, MEASUREMENT_NOT_DRAFT, atau PERIOD_CLOSED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/periods/{periodId}:
     get:
       tags: [Billing]
@@ -1716,6 +1839,13 @@ components:
         format: uuid
     PeriodId:
       name: periodId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    MeasurementId:
+      name: measurementId
       in: path
       required: true
       schema:
@@ -2577,6 +2707,123 @@ components:
           type: [string, 'null']
         createdByUserId:
           type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    MeasurementLineView:
+      type: object
+      required:
+        [
+          id,
+          sovItemId,
+          code,
+          description,
+          measurementMode,
+          itemAmount,
+          sortOrder,
+          cumQty,
+          cumPercentBp,
+          earnedCumValue,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sovItemId:
+          type: string
+          format: uuid
+        code:
+          type: string
+        description:
+          type: string
+        category:
+          type: [string, 'null']
+        measurementMode:
+          type: string
+          enum: [QUANTITY, WEIGHT]
+        unit:
+          type: [string, 'null']
+        quantity:
+          type: [string, 'null']
+        unitRate:
+          type: [string, 'null']
+        itemAmount:
+          type: integer
+        sortOrder:
+          type: integer
+        cumQty:
+          type: [string, 'null']
+        cumPercentBp:
+          type: [integer, 'null']
+        earnedCumValue:
+          type: integer
+    MeasurementView:
+      type: object
+      required:
+        [
+          id,
+          contractId,
+          periodId,
+          periodLabel,
+          periodSequence,
+          periodStatus,
+          revisionNo,
+          contractVersionId,
+          contractVersionNo,
+          status,
+          itemCount,
+          totalEarned,
+          lines,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        periodId:
+          type: string
+          format: uuid
+        periodLabel:
+          type: string
+        periodSequence:
+          type: integer
+        periodStatus:
+          type: string
+          enum: [OPEN, CLOSED]
+        revisionNo:
+          type: integer
+        contractVersionId:
+          type: string
+          format: uuid
+        contractVersionNo:
+          type: integer
+        status:
+          type: string
+          enum: [DRAFT, CONFIRMED, SUPERSEDED]
+        note:
+          type: [string, 'null']
+        enteredByUserId:
+          type: [string, 'null']
+        confirmedByUserId:
+          type: [string, 'null']
+        confirmedAt:
+          type: [string, 'null']
+          format: date-time
+        itemCount:
+          type: integer
+        totalEarned:
+          type: integer
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/MeasurementLineView'
         createdAt:
           type: string
           format: date-time

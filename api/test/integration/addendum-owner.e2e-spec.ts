@@ -255,6 +255,16 @@ describe('Addendum owner decision, contract versioning & stale drafts (e2e)', ()
         status: 'CLOSED',
       },
     });
+    const measurement = await prisma.progressMeasurement.create({
+      data: {
+        contractId,
+        periodId: period.id,
+        revisionNo: 1,
+        contractVersionId,
+        status: 'CONFIRMED',
+        confirmedAt: new Date('2026-01-31T00:00:00.000Z'),
+      },
+    });
     const application = await prisma.paymentApplication.create({
       data: {
         contractId,
@@ -270,7 +280,7 @@ describe('Addendum owner decision, contract versioning & stale drafts (e2e)', ()
         applicationId: application.id,
         revisionNo: 1,
         contractVersionId,
-        measurementId: randomUUID(),
+        measurementId: measurement.id,
         staleFlags: [],
       },
     });
