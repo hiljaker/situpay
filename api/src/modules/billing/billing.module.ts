@@ -6,6 +6,7 @@ import { TaxModule } from '../tax/tax.module';
 import { ContractPositionController } from './contract-position.controller';
 import { ContractPositionService } from './contract-position.service';
 import { MeasurementsController } from './measurements.controller';
+import { PaymentApplicationApprovalHandler } from './payment-application-approval.handler';
 import { PaymentApplicationsController } from './payment-applications.controller';
 import { PaymentApplicationsService } from './payment-applications.service';
 import { MeasurementsService } from './measurements.service';
@@ -25,6 +26,7 @@ import { PeriodsService } from './periods.service';
     MeasurementsService,
     ContractPositionService,
     PaymentApplicationsService,
+    PaymentApplicationApprovalHandler,
   ],
   exports: [PeriodsService, MeasurementsService, PaymentApplicationsService],
 })

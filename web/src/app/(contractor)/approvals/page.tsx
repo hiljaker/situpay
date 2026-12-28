@@ -240,14 +240,18 @@ export default function ApprovalsPage() {
                       Dampak nilai: {formatRupiah(request.entity.amount)}
                     </Typography>
                   ) : null}
-                  {request.entityType === 'CHANGE_ORDER' && request.entity?.contractId ? (
+                  {request.entity?.contractId ? (
                     <Button
                       component={Link}
-                      href={`/contracts/${request.entity.contractId}/change-orders/${request.entityId}`}
+                      href={
+                        request.entityType === 'CHANGE_ORDER'
+                          ? `/contracts/${request.entity.contractId}/change-orders/${request.entityId}`
+                          : `/contracts/${request.entity.contractId}/payment-applications/${request.entityId}`
+                      }
                       size="small"
                       sx={{ mt: 1 }}
                     >
-                      Lihat addendum
+                      {request.entityType === 'CHANGE_ORDER' ? 'Lihat addendum' : 'Lihat pengajuan'}
                     </Button>
                   ) : null}
                 </Box>
