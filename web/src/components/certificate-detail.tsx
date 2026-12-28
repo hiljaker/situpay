@@ -1,7 +1,7 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -17,27 +17,17 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { useCertificate } from '@/api/hooks/use-certificates';
+import { useContract } from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
 import {
   CERTIFICATE_KIND_LABELS,
   PAYMENT_STATUS_LABELS,
   documentStatusLabel,
-  type Certificate,
   type CertificateAdjustment,
 } from '@/lib/certificates';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
 import { AmountSummary } from './amount-summary';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractHeader {
-  id: string;
-  number: string;
-  title: string;
-}
 
 const ADJUSTMENT_CATEGORY_LABELS: Record<CertificateAdjustment['category'], string> = {
   CORRECTION: 'Koreksi',
@@ -69,23 +59,9 @@ export function CertificateDetail({
 }) {
   const basePath =
     variant === 'owner' ? `/portal/contracts/${contractId}` : `/contracts/${contractId}`;
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractHeader>(`/api/v1/contracts/${contractId}`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const certificateQuery = useQuery({
-    queryKey: ['certificate', certificateId],
-    queryFn: () => apiFetch<Certificate>(`/api/v1/certificates/${certificateId}`),
-    enabled: meQuery.isSuccess && certificateId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const certificateQuery = useCertificate(certificateId, { enabled: meQuery.isSuccess });
 
   if (meQuery.isLoading) {
     return (

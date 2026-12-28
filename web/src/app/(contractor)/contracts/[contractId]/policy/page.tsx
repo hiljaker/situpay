@@ -1,12 +1,20 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Box, Button, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import { GovernmentLimitsPanel, PolicyFormFields } from '@/components/policy-form';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import {
+  useContract,
+  usePolicyPresets,
+  useSaveContractPolicy,
+  useValidateContractPolicy,
+  type ContractDetail,
+  type ContractVersionDetail,
+} from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
 import { formatRupiah } from '@/lib/format';
 import {
   PRESET_LABELS,
@@ -16,32 +24,7 @@ import {
   type ContractPolicy,
   type PolicyEvaluation,
   type PolicyFormState,
-  type PolicyPreset,
 } from '@/lib/policy';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractVersionResponse {
-  versionNo: number;
-  contractSum: number;
-  policy: ContractPolicy;
-  effectiveDate: string;
-  approvedAt: string | null;
-}
-
-interface ContractResponse {
-  id: string;
-  number: string;
-  title: string;
-  status: string;
-  baselineContractSum: number;
-  currentVersionNo: number;
-  versions: ContractVersionResponse[];
-  project: { id: string; code: string; name: string };
-}
 
 function detailsFromError(error: unknown): string[] {
   if (!(error instanceof ApiClientError) || !Array.isArray(error.details)) {
@@ -50,7 +33,7 @@ function detailsFromError(error: unknown): string[] {
   return error.details.map((detail) => formatPolicyDetail(detail));
 }
 
-function currentVersion(contract: ContractResponse): ContractVersionResponse | undefined {
+function currentVersion(contract: ContractDetail): ContractVersionDetail | undefined {
   return (
     contract.versions.find((version) => version.versionNo === contract.currentVersionNo) ??
     contract.versions[0]
@@ -62,7 +45,6 @@ export default function ContractPolicyPage() {
   const contractId = Array.isArray(params.contractId)
     ? (params.contractId[0] ?? '')
     : params.contractId;
-  const queryClient = useQueryClient();
 
   const [form, setForm] = useState<PolicyFormState | null>(null);
   const [selectedPresetId, setSelectedPresetId] = useState<string>('');
@@ -71,23 +53,9 @@ export default function ContractPolicyPage() {
   const [apiError, setApiError] = useState<{ message: string; details: string[] } | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractResponse>(`/api/v1/contracts/${contractId}`),
-    enabled: contractId.length > 0 && meQuery.isSuccess,
-    retry: false,
-  });
-  const presetsQuery = useQuery({
-    queryKey: ['policy-presets'],
-    queryFn: () => apiFetch<PolicyPreset[]>('/api/v1/policy-presets'),
-    enabled: meQuery.isSuccess,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const presetsQuery = usePolicyPresets({ enabled: meQuery.isSuccess });
 
   const contract = contractQuery.data;
   useEffect(() => {
@@ -113,12 +81,7 @@ export default function ContractPolicyPage() {
       null)
     : null;
 
-  const validateMutation = useMutation({
-    mutationFn: (policy: ContractPolicy) =>
-      apiFetch<PolicyEvaluation>(`/api/v1/contracts/${contractId}/draft/policy-validation`, {
-        method: 'POST',
-        body: { policy, baselineContractSum: contract?.baselineContractSum },
-      }),
+  const validateMutation = useValidateContractPolicy(contractId, contract?.baselineContractSum, {
     onSuccess: (result) => {
       setApiError(null);
       setEvaluation(result);
@@ -132,18 +95,11 @@ export default function ContractPolicyPage() {
     },
   });
 
-  const saveMutation = useMutation({
-    mutationFn: (policy: ContractPolicy) =>
-      apiFetch<ContractResponse>(`/api/v1/contracts/${contractId}`, {
-        method: 'PATCH',
-        body: { policy },
-      }),
-    onSuccess: async (updated) => {
+  const saveMutation = useSaveContractPolicy(contractId, {
+    onSuccess: () => {
       setApiError(null);
       setFormErrors([]);
       setSuccessMessage('Kebijakan kontrak tersimpan di snapshot draft.');
-      queryClient.setQueryData(['contract', contractId], updated);
-      await queryClient.invalidateQueries({ queryKey: ['contract', contractId] });
     },
     onError: (error) => {
       setSuccessMessage(null);

@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -19,7 +19,14 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
+import { useContractVersion } from '@/api/hooks/use-contracts';
+import {
+  useConfirmMeasurement,
+  useMeasurement,
+  useSaveMeasurementLines,
+  type MeasurementLineInput,
+} from '@/api/hooks/use-measurements';
+import { ApiClientError } from '@/lib/api';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
 import {
   earnedForQuantity,
@@ -29,16 +36,6 @@ import {
   type MeasurementView,
 } from '@/lib/measurements';
 import { bpToPercentInput, percentInputToBp } from '@/lib/policy';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractVersionResponse {
-  versionNo: number;
-  contractSum: number;
-}
 
 interface LineInput {
   cumQty: string;
@@ -86,7 +83,6 @@ export default function MeasurementGridPage() {
   const measurementId = Array.isArray(params.measurementId)
     ? (params.measurementId[0] ?? '')
     : params.measurementId;
-  const queryClient = useQueryClient();
 
   const [inputs, setInputs] = useState<Record<string, LineInput>>({});
   const [note, setNote] = useState('');
@@ -95,17 +91,8 @@ export default function MeasurementGridPage() {
   const [apiError, setApiError] = useState<{ message: string; details: string[] } | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const measurementQuery = useQuery({
-    queryKey: ['measurement', measurementId],
-    queryFn: () => apiFetch<MeasurementView>(`/api/v1/measurements/${measurementId}`),
-    enabled: meQuery.isSuccess && measurementId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const measurementQuery = useMeasurement(measurementId, { enabled: meQuery.isSuccess });
 
   const measurement = measurementQuery.data;
   useEffect(() => {
@@ -122,61 +109,14 @@ export default function MeasurementGridPage() {
   }, [measurement, loadedKey]);
 
   const versionNo = measurement?.contractVersionNo;
-  const versionQuery = useQuery({
-    queryKey: ['contract-version', contractId, versionNo],
-    queryFn: () =>
-      apiFetch<ContractVersionResponse>(`/api/v1/contracts/${contractId}/versions/${versionNo}`),
-    enabled: versionNo !== undefined && contractId.length > 0,
-    retry: false,
-  });
+  const versionQuery = useContractVersion(contractId, versionNo);
 
-  const saveMutation = useMutation({
-    mutationFn: () => {
-      if (!measurement) {
-        throw new ApiClientError(400, 'VALIDATION_ERROR', 'Pengukuran belum dimuat.');
-      }
-      const lines: Record<string, unknown>[] = [];
-      const errors: string[] = [];
-      measurement.lines.forEach((line) => {
-        const input = inputs[line.sovItemId] ?? { cumQty: '0', cumPercent: '0' };
-        if (line.measurementMode === 'QUANTITY') {
-          if (!quantityInputIsValid(input.cumQty, line.quantity ?? '0')) {
-            errors.push(
-              `Baris ${line.code}: kumulatif harus 0..${line.quantity ?? '0'} (maks. 4 desimal)`,
-            );
-          }
-          lines.push({ sovItemId: line.sovItemId, cumQty: input.cumQty.trim() });
-        } else {
-          const bp = percentInputToBp(input.cumPercent);
-          if (bp === null || bp < 0 || bp > 10_000) {
-            errors.push(`Baris ${line.code}: kumulatif harus 0–100% (maks. 2 desimal)`);
-          } else {
-            lines.push({ sovItemId: line.sovItemId, cumPercentBp: bp });
-          }
-        }
-      });
-      if (errors.length > 0) {
-        setFormError(errors.join(' · '));
-        setApiError(null);
-        setSuccessMessage(null);
-        throw new ApiClientError(400, 'LINE_VALIDATION', errors[0] ?? 'Nilai baris tidak valid.');
-      }
-      setFormError(null);
-      return apiFetch<MeasurementView>(`/api/v1/measurements/${measurementId}/lines`, {
-        method: 'PUT',
-        body: { lines, note },
-      });
-    },
-    onSuccess: async (saved) => {
+  const saveMutation = useSaveMeasurementLines(measurementId, periodId, {
+    onSuccess: (saved) => {
       setApiError(null);
       setSuccessMessage(
         `Draft pengukuran tersimpan (total earned ${formatRupiah(saved.totalEarned)}).`,
       );
-      queryClient.setQueryData(['measurement', measurementId], saved);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['measurement', measurementId] }),
-        queryClient.invalidateQueries({ queryKey: ['measurements', periodId] }),
-      ]);
     },
     onError: (error) => {
       if (error instanceof ApiClientError && error.code === 'LINE_VALIDATION') {
@@ -193,24 +133,13 @@ export default function MeasurementGridPage() {
     },
   });
 
-  const confirmMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<MeasurementView>(`/api/v1/measurements/${measurementId}/confirm`, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': createIdempotencyKey('confirm-measurement') },
-        body: {},
-      }),
-    onSuccess: async (saved) => {
+  const confirmMutation = useConfirmMeasurement(measurementId, periodId, {
+    onSuccess: (saved) => {
       setApiError(null);
       setFormError(null);
       setSuccessMessage(
         `Pengukuran revisi ${saved.revisionNo} dikonfirmasi dan menjadi acuan earned periode.`,
       );
-      queryClient.setQueryData(['measurement', measurementId], saved);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['measurement', measurementId] }),
-        queryClient.invalidateQueries({ queryKey: ['measurements', periodId] }),
-      ]);
     },
     onError: (error) => {
       setSuccessMessage(null);
@@ -221,6 +150,40 @@ export default function MeasurementGridPage() {
       });
     },
   });
+
+  function saveDraft() {
+    if (!measurement) {
+      return;
+    }
+    const lines: MeasurementLineInput[] = [];
+    const errors: string[] = [];
+    measurement.lines.forEach((line) => {
+      const input = inputs[line.sovItemId] ?? { cumQty: '0', cumPercent: '0' };
+      if (line.measurementMode === 'QUANTITY') {
+        if (!quantityInputIsValid(input.cumQty, line.quantity ?? '0')) {
+          errors.push(
+            `Baris ${line.code}: kumulatif harus 0..${line.quantity ?? '0'} (maks. 4 desimal)`,
+          );
+        }
+        lines.push({ sovItemId: line.sovItemId, cumQty: input.cumQty.trim() });
+      } else {
+        const bp = percentInputToBp(input.cumPercent);
+        if (bp === null || bp < 0 || bp > 10_000) {
+          errors.push(`Baris ${line.code}: kumulatif harus 0–100% (maks. 2 desimal)`);
+        } else {
+          lines.push({ sovItemId: line.sovItemId, cumPercentBp: bp });
+        }
+      }
+    });
+    if (errors.length > 0) {
+      setFormError(errors.join(' · '));
+      setApiError(null);
+      setSuccessMessage(null);
+      return;
+    }
+    setFormError(null);
+    saveMutation.mutate({ lines, note });
+  }
 
   if (meQuery.isLoading || measurementQuery.isLoading) {
     return (
@@ -486,7 +449,7 @@ export default function MeasurementGridPage() {
             {isEditable ? (
               <Button
                 variant="contained"
-                onClick={() => saveMutation.mutate()}
+                onClick={saveDraft}
                 disabled={saveMutation.isPending || confirmMutation.isPending}
               >
                 {saveMutation.isPending ? 'Menyimpan…' : 'Simpan draft'}

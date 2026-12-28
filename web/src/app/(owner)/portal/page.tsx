@@ -1,152 +1,31 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
 import { Alert, Box, Button, Paper, Stack, Typography } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
-import type { CertificateSummary } from '@/lib/certificates';
-import type { ChangeOrder } from '@/lib/change-orders';
+import {
+  useOwnerProjects,
+  usePendingAddenda,
+  usePendingApplications,
+  usePendingHandovers,
+} from '@/api/hooks/use-portal';
+import { ApiClientError } from '@/lib/api';
 import { formatRupiah } from '@/lib/format';
 
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ProjectContractSummary {
-  id: string;
-  number: string;
-  title: string;
-  status: string;
-  currentVersionNo: number;
-  baselineContractSum: number;
-}
-
-interface ProjectView {
-  id: string;
-  code: string;
-  name: string;
-  location: string | null;
-  status: string;
-  ownerOrg: { id: string; name: string } | null;
-  contracts: ProjectContractSummary[];
-}
-
-interface HandoverEventSummary {
-  id: string;
-  kind: 'PHO' | 'FHO';
-  eventDate: string;
-  status: string;
-}
-
-interface OwnerApplicationSummary {
-  id: string;
-  number: string;
-  periodLabel: string;
-  periodSequence: number;
-  status: string;
-  currentRevisionNo: number;
-  totals: {
-    claimedCumValue: number;
-    prevCertifiedCumValue: number;
-    claimedCurrentValue: number;
-  };
-  certificate: CertificateSummary | null;
-}
-
 export default function OwnerPortalPage() {
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const projectsQuery = useQuery({
-    queryKey: ['owner-projects'],
-    queryFn: () => apiFetch<ProjectView[]>('/api/v1/projects'),
-    enabled: meQuery.isSuccess,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const projectsQuery = useOwnerProjects({ enabled: meQuery.isSuccess });
   const projects = projectsQuery.data;
-  const pendingQuery = useQuery({
-    queryKey: ['portal-pending-addenda', projects?.map((project) => project.id).join(',') ?? ''],
-    queryFn: async () => {
-      const contracts = (projects ?? []).flatMap((project) =>
-        project.contracts.map((contract) => ({ ...contract, projectName: project.name })),
-      );
-      const groups = await Promise.all(
-        contracts.map(async (contract) => {
-          const orders = await apiFetch<ChangeOrder[]>(
-            `/api/v1/contracts/${contract.id}/change-orders`,
-          );
-          return orders
-            .filter((order) => order.status === 'OWNER_REVIEW')
-            .map((order) => ({
-              order,
-              contractId: contract.id,
-              contractNumber: contract.number,
-              contractTitle: contract.title,
-            }));
-        }),
-      );
-      return groups.flat();
-    },
+  const pendingQuery = usePendingAddenda(projects, {
     enabled: meQuery.isSuccess && projectsQuery.isSuccess,
-    retry: false,
   });
 
-  const pendingApplicationsQuery = useQuery({
-    queryKey: [
-      'portal-pending-applications',
-      projects?.map((project) => project.id).join(',') ?? '',
-    ],
-    queryFn: async () => {
-      const contracts = (projects ?? []).flatMap((project) =>
-        project.contracts.map((contract) => ({ ...contract, projectName: project.name })),
-      );
-      const groups = await Promise.all(
-        contracts.map(async (contract) => {
-          const applications = await apiFetch<OwnerApplicationSummary[]>(
-            `/api/v1/contracts/${contract.id}/payment-applications?status=OWNER_REVIEW`,
-          );
-          return applications.map((application) => ({
-            application,
-            contractId: contract.id,
-            contractNumber: contract.number,
-            contractTitle: contract.title,
-          }));
-        }),
-      );
-      return groups.flat();
-    },
+  const pendingApplicationsQuery = usePendingApplications(projects, {
     enabled: meQuery.isSuccess && projectsQuery.isSuccess,
-    retry: false,
   });
 
-  const pendingHandoversQuery = useQuery({
-    queryKey: ['portal-pending-handovers', projects?.map((project) => project.id).join(',') ?? ''],
-    queryFn: async () => {
-      const contracts = (projects ?? []).flatMap((project) =>
-        project.contracts.map((contract) => ({ ...contract, projectName: project.name })),
-      );
-      const groups = await Promise.all(
-        contracts.map(async (contract) => {
-          const events = await apiFetch<HandoverEventSummary[]>(
-            `/api/v1/contracts/${contract.id}/handover-events`,
-          );
-          return events
-            .filter((event) => event.status === 'PENDING_OWNER')
-            .map((event) => ({
-              event,
-              contractId: contract.id,
-              contractNumber: contract.number,
-              contractTitle: contract.title,
-            }));
-        }),
-      );
-      return groups.flat();
-    },
+  const pendingHandoversQuery = usePendingHandovers(projects, {
     enabled: meQuery.isSuccess && projectsQuery.isSuccess,
-    retry: false,
   });
 
   if (meQuery.isLoading) {

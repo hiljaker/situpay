@@ -1,8 +1,8 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -18,8 +18,11 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
-import { CHANGE_ORDER_STATUS_LABELS, type ChangeOrder } from '@/lib/change-orders';
+import { useAdvanceLedger } from '@/api/hooks/use-advance-ledger';
+import { useChangeOrders } from '@/api/hooks/use-change-orders';
+import { useContract, useContractVersionSov } from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
+import { CHANGE_ORDER_STATUS_LABELS } from '@/lib/change-orders';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
 import {
   PRESET_LABELS,
@@ -32,77 +35,6 @@ import {
   bpToPercentInput,
   type ContractPolicy,
 } from '@/lib/policy';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractVersionResponse {
-  id: string;
-  versionNo: number;
-  contractSum: number;
-  policy: ContractPolicy;
-  sourceChangeOrderId: string | null;
-  effectiveDate: string;
-  approvedAt: string | null;
-  createdAt: string;
-}
-
-interface ContractResponse {
-  id: string;
-  projectId: string;
-  number: string;
-  title: string;
-  status: string;
-  baselineContractSum: number;
-  currentVersionNo: number;
-  currentVersionId: string | null;
-  startDate: string;
-  plannedCompletionDate: string;
-  defectLiabilityMonths: number;
-  activatedAt: string | null;
-  closedAt: string | null;
-  project: {
-    id: string;
-    code: string;
-    name: string;
-    ownerOrg: { id: string; name: string } | null;
-  };
-  versions: ContractVersionResponse[];
-}
-
-interface VersionSovItem {
-  id: string;
-  code: string;
-  description: string;
-  category: string | null;
-  measurementMode: 'QUANTITY' | 'WEIGHT';
-  unit: string | null;
-  quantity: string | null;
-  unitRate: string | null;
-  amount: number;
-  weightBp: number;
-  addedInVersionNo: number;
-  sourceChangeOrderId: string | null;
-  sortOrder: number;
-}
-
-interface AdvanceLedgerSummary {
-  contractId: string;
-  advanceAmount: number;
-  advanceRecovered: number;
-  balance: number;
-}
-
-interface VersionSovResponse {
-  contractId: string;
-  versionNo: number;
-  contractSum: number;
-  totalAmount: number;
-  itemCount: number;
-  items: VersionSovItem[];
-}
 
 function InfoRow({ label, value }: { label: string; value: string }) {
   return (
@@ -172,17 +104,8 @@ export function ContractViewer({
 }) {
   const [selectedVersionNo, setSelectedVersionNo] = useState<number | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractResponse>(`/api/v1/contracts/${contractId}`),
-    enabled: contractId.length > 0 && meQuery.isSuccess,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
   const contract = contractQuery.data;
   useEffect(() => {
     if (contract && selectedVersionNo === null) {
@@ -191,24 +114,12 @@ export function ContractViewer({
   }, [contract, selectedVersionNo]);
 
   const versionNo = selectedVersionNo ?? contract?.currentVersionNo ?? 0;
-  const sovQuery = useQuery({
-    queryKey: ['contract-version-sov', contractId, versionNo],
-    queryFn: () =>
-      apiFetch<VersionSovResponse>(`/api/v1/contracts/${contractId}/versions/${versionNo}/sov`),
+  const sovQuery = useContractVersionSov(contractId, versionNo, {
     enabled: contract !== undefined,
-    retry: false,
   });
-  const ordersQuery = useQuery({
-    queryKey: ['change-orders', contractId],
-    queryFn: () => apiFetch<ChangeOrder[]>(`/api/v1/contracts/${contractId}/change-orders`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const advanceLedgerQuery = useQuery({
-    queryKey: ['advance-ledger', contractId],
-    queryFn: () => apiFetch<AdvanceLedgerSummary>(`/api/v1/contracts/${contractId}/advance-ledger`),
-    enabled: variant === 'contractor' && meQuery.isSuccess && contractId.length > 0,
-    retry: false,
+  const ordersQuery = useChangeOrders(contractId, { enabled: meQuery.isSuccess });
+  const advanceLedgerQuery = useAdvanceLedger(contractId, {
+    enabled: variant === 'contractor' && meQuery.isSuccess,
   });
 
   if (meQuery.isLoading) {

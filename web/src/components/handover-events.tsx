@@ -1,8 +1,8 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState } from 'react';
 import Link from 'next/link';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -24,37 +24,19 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
+import { useContract } from '@/api/hooks/use-contracts';
+import {
+  useCreateHandoverEvent,
+  useDecideHandoverEvent,
+  useHandoverEvents,
+  type HandoverEventView,
+  type HandoverKind,
+  type HandoverStatus,
+} from '@/api/hooks/use-handover-events';
+import { ApiClientError } from '@/lib/api';
 import { describeApiDetails } from '@/lib/api-details';
 
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractHeader {
-  id: string;
-  number: string;
-  title: string;
-}
-
-type HandoverKind = 'PHO' | 'FHO';
-type HandoverStatus = 'PENDING_OWNER' | 'CONFIRMED' | 'REJECTED';
 type OwnerDecision = 'APPROVE' | 'REJECT';
-
-interface HandoverEventView {
-  id: string;
-  contractId: string;
-  kind: HandoverKind;
-  eventDate: string;
-  note: string | null;
-  status: HandoverStatus;
-  createdByUserId: string | null;
-  createdAt: string;
-  confirmedByUserId: string | null;
-  confirmedAt: string | null;
-  rejectionComment: string | null;
-}
 
 interface DecisionDialogState {
   event: HandoverEventView;
@@ -98,7 +80,6 @@ export function HandoverEvents({
   contractId: string;
   variant: 'contractor' | 'owner';
 }) {
-  const queryClient = useQueryClient();
   const basePath =
     variant === 'owner' ? `/portal/contracts/${contractId}` : `/contracts/${contractId}`;
   const [kind, setKind] = useState<HandoverKind>('PHO');
@@ -111,46 +92,18 @@ export function HandoverEvents({
     null,
   );
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractHeader>(`/api/v1/contracts/${contractId}`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const eventsQuery = useQuery({
-    queryKey: ['handover-events', contractId],
-    queryFn: () => apiFetch<HandoverEventView[]>(`/api/v1/contracts/${contractId}/handover-events`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const eventsQuery = useHandoverEvents(contractId, { enabled: meQuery.isSuccess });
 
-  const createMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<HandoverEventView>(`/api/v1/contracts/${contractId}/handover-events`, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': createIdempotencyKey('handover-event') },
-        body: {
-          kind,
-          eventDate: eventDate.trim(),
-          ...(note.trim().length > 0 ? { note: note.trim() } : {}),
-        },
-      }),
-    onSuccess: async (created) => {
+  const createMutation = useCreateHandoverEvent(contractId, {
+    onSuccess: (created) => {
       setFormError(null);
       setEventDate('');
       setNote('');
       setNotice(
         `Event ${created.kind} tanggal ${created.eventDate} dicatat dan menunggu konfirmasi owner.`,
       );
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['handover-events', contractId] }),
-        queryClient.invalidateQueries({ queryKey: ['portal-pending-handovers'] }),
-      ]);
     },
     onError: (error) => {
       setNotice(null);
@@ -162,17 +115,8 @@ export function HandoverEvents({
     },
   });
 
-  const decideMutation = useMutation({
-    mutationFn: (current: DecisionDialogState) =>
-      apiFetch<HandoverEventView>(`/api/v1/handover-events/${current.event.id}/owner-decision`, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': createIdempotencyKey('handover-decision') },
-        body: {
-          decision: current.decision,
-          ...(current.comment.trim().length > 0 ? { comment: current.comment.trim() } : {}),
-        },
-      }),
-    onSuccess: async (updated) => {
+  const decideMutation = useDecideHandoverEvent(contractId, {
+    onSuccess: (updated) => {
       setDialog(null);
       setDialogError(null);
       setNotice(
@@ -180,25 +124,13 @@ export function HandoverEvents({
           ? `Event ${updated.kind} tanggal ${updated.eventDate} dikonfirmasi.`
           : `Event ${updated.kind} tanggal ${updated.eventDate} ditolak.`,
       );
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['handover-events', contractId] }),
-        queryClient.invalidateQueries({ queryKey: ['portal-pending-handovers'] }),
-      ]);
     },
-    onError: async (error) => {
+    onError: (error) => {
       setDialogError({
         message:
           error instanceof ApiClientError ? error.message : 'Keputusan tidak dapat disimpan.',
         details: describeApiDetails(error instanceof ApiClientError ? error.details : undefined),
       });
-      if (
-        error instanceof ApiClientError &&
-        (error.code === 'HANDOVER_ALREADY_CONFIRMED' ||
-          error.code === 'HANDOVER_STATE_CONFLICT' ||
-          error.code === 'HANDOVER_SEQUENCE_INVALID')
-      ) {
-        await queryClient.invalidateQueries({ queryKey: ['handover-events', contractId] });
-      }
     },
   });
 
@@ -346,7 +278,11 @@ export function HandoverEvents({
                 onClick={() => {
                   setFormError(null);
                   setNotice(null);
-                  createMutation.mutate();
+                  createMutation.mutate({
+                    kind,
+                    eventDate: eventDate.trim(),
+                    ...(note.trim().length > 0 ? { note: note.trim() } : {}),
+                  });
                 }}
               >
                 {createMutation.isPending ? 'Menyimpan…' : 'Catat event'}
@@ -510,7 +446,11 @@ export function HandoverEvents({
                 }
                 onClick={() => {
                   setDialogError(null);
-                  decideMutation.mutate(dialog);
+                  decideMutation.mutate({
+                    eventId: dialog.event.id,
+                    decision: dialog.decision,
+                    ...(dialog.comment.trim().length > 0 ? { comment: dialog.comment.trim() } : {}),
+                  });
                 }}
               >
                 {decideMutation.isPending

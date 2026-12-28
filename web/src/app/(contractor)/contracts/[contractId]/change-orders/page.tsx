@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -19,22 +19,11 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
-import { CHANGE_ORDER_STATUS_LABELS, type ChangeOrder } from '@/lib/change-orders';
+import { useCreateChangeOrder, useChangeOrders } from '@/api/hooks/use-change-orders';
+import { useContract } from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
+import { CHANGE_ORDER_STATUS_LABELS } from '@/lib/change-orders';
 import { formatRupiah } from '@/lib/format';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractResponse {
-  id: string;
-  number: string;
-  title: string;
-  status: string;
-  baselineContractSum: number;
-}
 
 export default function ChangeOrdersPage() {
   const params = useParams<{ contractId: string }>();
@@ -42,53 +31,17 @@ export default function ChangeOrdersPage() {
     ? (params.contractId[0] ?? '')
     : params.contractId;
   const router = useRouter();
-  const queryClient = useQueryClient();
   const [title, setTitle] = useState('');
   const [reason, setReason] = useState('');
   const [effectiveDate, setEffectiveDate] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractResponse>(`/api/v1/contracts/${contractId}`),
-    enabled: contractId.length > 0 && meQuery.isSuccess,
-    retry: false,
-  });
-  const ordersQuery = useQuery({
-    queryKey: ['change-orders', contractId],
-    queryFn: () => apiFetch<ChangeOrder[]>(`/api/v1/contracts/${contractId}/change-orders`),
-    enabled: contractId.length > 0 && meQuery.isSuccess,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const ordersQuery = useChangeOrders(contractId, { enabled: meQuery.isSuccess });
 
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      setFormError(null);
-      if (title.trim().length < 2) {
-        throw new ApiClientError(400, 'VALIDATION_ERROR', 'Judul addendum minimal 2 karakter.');
-      }
-      if (reason.trim().length === 0) {
-        throw new ApiClientError(400, 'VALIDATION_ERROR', 'Alasan addendum wajib diisi.');
-      }
-      const payload: Record<string, unknown> = {
-        title: title.trim(),
-        reason: reason.trim(),
-      };
-      if (effectiveDate.trim().length > 0) {
-        payload.effectiveDate = effectiveDate.trim();
-      }
-      return apiFetch<ChangeOrder>(`/api/v1/contracts/${contractId}/change-orders`, {
-        method: 'POST',
-        body: payload,
-      });
-    },
-    onSuccess: async (created) => {
-      await queryClient.invalidateQueries({ queryKey: ['change-orders', contractId] });
+  const createMutation = useCreateChangeOrder(contractId, {
+    onSuccess: (created) => {
       router.push(`/contracts/${contractId}/change-orders/${created.id}`);
     },
     onError: (error) => {
@@ -100,7 +53,20 @@ export default function ChangeOrdersPage() {
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    createMutation.mutate();
+    setFormError(null);
+    if (title.trim().length < 2) {
+      setFormError('Judul addendum minimal 2 karakter.');
+      return;
+    }
+    if (reason.trim().length === 0) {
+      setFormError('Alasan addendum wajib diisi.');
+      return;
+    }
+    createMutation.mutate({
+      title: title.trim(),
+      reason: reason.trim(),
+      ...(effectiveDate.trim().length > 0 ? { effectiveDate: effectiveDate.trim() } : {}),
+    });
   }
 
   if (meQuery.isLoading) {

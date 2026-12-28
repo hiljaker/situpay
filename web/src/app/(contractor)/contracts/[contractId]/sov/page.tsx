@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -21,43 +21,15 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import {
+  useContract,
+  useDeleteSovItem,
+  useDraftSov,
+  useSaveSovItem,
+  type SovItem,
+} from '@/api/hooks/use-contracts';
+import { ApiClientError } from '@/lib/api';
 import { formatBasisPoints, formatRupiah } from '@/lib/format';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractResponse {
-  id: string;
-  number: string;
-  title: string;
-  status: string;
-  baselineContractSum: number;
-}
-
-interface SovItem {
-  id: string;
-  code: string;
-  description: string;
-  category: string | null;
-  measurementMode: 'QUANTITY' | 'WEIGHT';
-  unit: string | null;
-  quantity: string | null;
-  unitRate: string | null;
-  amount: number;
-  weightBp: number;
-}
-
-interface SovDraft {
-  contractId: string;
-  baselineContractSum: number;
-  totalAmount: number;
-  difference: number;
-  itemCount: number;
-  items: SovItem[];
-}
 
 interface FormState {
   code: string;
@@ -86,65 +58,19 @@ export default function SovEditorPage() {
   const contractId = Array.isArray(params.contractId)
     ? (params.contractId[0] ?? '')
     : params.contractId;
-  const queryClient = useQueryClient();
   const [form, setForm] = useState<FormState>(emptyForm);
   const [editingItem, setEditingItem] = useState<SovItem | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractResponse>(`/api/v1/contracts/${contractId}`),
-    enabled: contractId.length > 0 && meQuery.isSuccess,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
   const isDraft = contractQuery.data?.status === 'DRAFT';
-  const draftQuery = useQuery({
-    queryKey: ['sov-draft', contractId],
-    queryFn: () => apiFetch<SovDraft>(`/api/v1/contracts/${contractId}/draft/sov-items`),
-    enabled: isDraft,
-    retry: false,
-  });
+  const draftQuery = useDraftSov(contractId, { enabled: isDraft });
 
-  const saveItem = useMutation({
-    mutationFn: async () => {
-      setFormError(null);
-      const amountValue = form.amount.trim();
-      const payload: Record<string, unknown> = {
-        code: form.code.trim(),
-        description: form.description.trim(),
-        measurementMode: form.measurementMode,
-        ...(form.category.trim() ? { category: form.category.trim() } : {}),
-        ...(form.unit.trim() ? { unit: form.unit.trim() } : {}),
-      };
-      if (form.measurementMode === 'QUANTITY') {
-        payload.quantity = form.quantity.trim();
-        payload.unitRate = form.unitRate.trim();
-      } else if (amountValue.length > 0) {
-        payload.amount = Number.parseInt(amountValue, 10);
-      }
-      if (editingItem) {
-        return apiFetch<SovItem>(
-          `/api/v1/contracts/${contractId}/draft/sov-items/${editingItem.id}`,
-          {
-            method: 'PATCH',
-            body: payload,
-          },
-        );
-      }
-      return apiFetch<SovItem>(`/api/v1/contracts/${contractId}/draft/sov-items`, {
-        method: 'POST',
-        body: payload,
-      });
-    },
-    onSuccess: async () => {
+  const saveItem = useSaveSovItem(contractId, {
+    onSuccess: () => {
       setForm(emptyForm);
       setEditingItem(null);
-      await queryClient.invalidateQueries({ queryKey: ['sov-draft', contractId] });
     },
     onError: (error) => {
       setFormError(
@@ -153,14 +79,7 @@ export default function SovEditorPage() {
     },
   });
 
-  const deleteItem = useMutation({
-    mutationFn: (itemId: string) =>
-      apiFetch<void>(`/api/v1/contracts/${contractId}/draft/sov-items/${itemId}`, {
-        method: 'DELETE',
-      }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['sov-draft', contractId] });
-    },
+  const deleteItem = useDeleteSovItem(contractId, {
     onError: (error) => {
       setFormError(
         error instanceof ApiClientError ? error.message : 'Item SOV tidak dapat dihapus.',
@@ -170,7 +89,22 @@ export default function SovEditorPage() {
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    saveItem.mutate();
+    setFormError(null);
+    const amountValue = form.amount.trim();
+    const payload: Record<string, unknown> = {
+      code: form.code.trim(),
+      description: form.description.trim(),
+      measurementMode: form.measurementMode,
+      ...(form.category.trim() ? { category: form.category.trim() } : {}),
+      ...(form.unit.trim() ? { unit: form.unit.trim() } : {}),
+    };
+    if (form.measurementMode === 'QUANTITY') {
+      payload.quantity = form.quantity.trim();
+      payload.unitRate = form.unitRate.trim();
+    } else if (amountValue.length > 0) {
+      payload.amount = Number.parseInt(amountValue, 10);
+    }
+    saveItem.mutate({ itemId: editingItem?.id ?? null, payload });
   };
 
   if (meQuery.isLoading) {

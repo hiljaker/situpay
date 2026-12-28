@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -23,46 +23,18 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { useContract } from '@/api/hooks/use-contracts';
+import {
+  useBillingPeriod,
+  useCreateMeasurement,
+  usePeriodMeasurements,
+} from '@/api/hooks/use-periods';
+import {
+  useCreatePaymentApplication,
+  usePaymentApplications,
+} from '@/api/hooks/use-payment-applications';
+import { ApiClientError } from '@/lib/api';
 import { formatRupiah } from '@/lib/format';
-import type { MeasurementView } from '@/lib/measurements';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractResponse {
-  id: string;
-  number: string;
-  title: string;
-  status: string;
-}
-
-interface PaymentApplicationSummary {
-  id: string;
-  number: string;
-  status: string;
-  currentRevisionNo: number;
-  createdAt: string;
-  totals: {
-    claimedCumValue: number;
-    prevCertifiedCumValue: number;
-    claimedCurrentValue: number;
-  };
-}
-
-interface BillingPeriod {
-  id: string;
-  contractId: string;
-  sequence: number;
-  label: string;
-  startDate: string;
-  endDate: string;
-  cutoffDate: string;
-  status: 'OPEN' | 'CLOSED';
-  closedAt: string | null;
-}
 
 function describeDetails(details: unknown[] | undefined): string[] {
   if (!details) {
@@ -91,75 +63,28 @@ export default function BillingPeriodDetailPage() {
     : params.contractId;
   const periodId = Array.isArray(params.periodId) ? (params.periodId[0] ?? '') : params.periodId;
   const router = useRouter();
-  const queryClient = useQueryClient();
   const [createDialog, setCreateDialog] = useState<{ note: string } | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractResponse>(`/api/v1/contracts/${contractId}`),
-    enabled: meQuery.isSuccess && contractId.length > 0,
-    retry: false,
-  });
-  const periodQuery = useQuery({
-    queryKey: ['period', periodId],
-    queryFn: () => apiFetch<BillingPeriod>(`/api/v1/periods/${periodId}`),
-    enabled: meQuery.isSuccess && periodId.length > 0,
-    retry: false,
-  });
-  const measurementsQuery = useQuery({
-    queryKey: ['measurements', periodId],
-    queryFn: () => apiFetch<MeasurementView[]>(`/api/v1/periods/${periodId}/measurements`),
-    enabled: meQuery.isSuccess && periodId.length > 0,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const periodQuery = useBillingPeriod(periodId, { enabled: meQuery.isSuccess });
+  const measurementsQuery = usePeriodMeasurements(periodId, { enabled: meQuery.isSuccess });
+  const applicationsQuery = usePaymentApplications(
+    contractId,
+    { periodId },
+    { enabled: meQuery.isSuccess },
+  );
 
-  const applicationsQuery = useQuery({
-    queryKey: ['payment-applications', contractId, periodId],
-    queryFn: () =>
-      apiFetch<PaymentApplicationSummary[]>(
-        `/api/v1/contracts/${contractId}/payment-applications?periodId=${periodId}`,
-      ),
-    enabled: meQuery.isSuccess && periodId.length > 0,
-    retry: false,
-  });
-
-  const createApplication = useMutation({
-    mutationFn: () =>
-      apiFetch<{ id: string }>(`/api/v1/periods/${periodId}/payment-applications`, {
-        method: 'POST',
-        body: {},
-      }),
-    onSuccess: async (created) => {
-      await queryClient.invalidateQueries({
-        queryKey: ['payment-applications', contractId, periodId],
-      });
+  const createApplication = useCreatePaymentApplication(periodId, contractId, {
+    onSuccess: (created) => {
       router.push(`/contracts/${contractId}/payment-applications/${created.id}`);
     },
-    onError: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ['payment-applications', contractId, periodId],
-      });
-    },
   });
 
-  const createDraft = useMutation({
-    mutationFn: (note: string) =>
-      apiFetch<MeasurementView>(`/api/v1/periods/${periodId}/measurements`, {
-        method: 'POST',
-        body: note.trim().length > 0 ? { note: note.trim() } : {},
-      }),
-    onSuccess: async (created) => {
+  const createDraft = useCreateMeasurement(periodId, {
+    onSuccess: (created) => {
       setCreateDialog(null);
-      await queryClient.invalidateQueries({ queryKey: ['measurements', periodId] });
       router.push(`/contracts/${contractId}/periods/${periodId}/measurements/${created.id}`);
-    },
-    onError: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['measurements', periodId] });
     },
   });
 

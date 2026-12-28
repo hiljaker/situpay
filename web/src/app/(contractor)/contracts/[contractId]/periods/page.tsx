@@ -1,9 +1,9 @@
 'use client';
 
+import { useMe } from '@/api/hooks/use-auth';
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -23,36 +23,15 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
-
-interface MeResponse {
-  user: { id: string; email: string; name: string };
-  activeOrganization: { id: string; name: string; type: string; roles: string[] } | null;
-}
-
-interface ContractResponse {
-  id: string;
-  number: string;
-  title: string;
-  status: string;
-  baselineContractSum: number;
-}
-
-interface BillingPeriod {
-  id: string;
-  contractId: string;
-  sequence: number;
-  label: string;
-  startDate: string;
-  endDate: string;
-  cutoffDate: string;
-  status: 'OPEN' | 'CLOSED';
-  closedAt: string | null;
-  closedByUserId: string | null;
-  createdByUserId: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
+import { useContract } from '@/api/hooks/use-contracts';
+import {
+  useBillingPeriods,
+  useClosePeriod,
+  useCreatePeriod,
+  useUpdatePeriod,
+  type BillingPeriod,
+} from '@/api/hooks/use-periods';
+import { ApiClientError } from '@/lib/api';
 
 interface EditState {
   period: BillingPeriod;
@@ -90,7 +69,6 @@ export default function BillingPeriodsPage() {
   const contractId = Array.isArray(params.contractId)
     ? (params.contractId[0] ?? '')
     : params.contractId;
-  const queryClient = useQueryClient();
 
   const [label, setLabel] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -106,40 +84,12 @@ export default function BillingPeriodsPage() {
   const [closing, setClosing] = useState<BillingPeriod | null>(null);
   const [closeError, setCloseError] = useState<{ message: string; details: string[] } | null>(null);
 
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiFetch<MeResponse>('/api/v1/auth/me'),
-    retry: false,
-  });
-  const contractQuery = useQuery({
-    queryKey: ['contract', contractId],
-    queryFn: () => apiFetch<ContractResponse>(`/api/v1/contracts/${contractId}`),
-    enabled: contractId.length > 0 && meQuery.isSuccess,
-    retry: false,
-  });
-  const periodsQuery = useQuery({
-    queryKey: ['periods', contractId],
-    queryFn: () => apiFetch<BillingPeriod[]>(`/api/v1/contracts/${contractId}/periods`),
-    enabled: contractId.length > 0 && meQuery.isSuccess,
-    retry: false,
-  });
+  const meQuery = useMe();
+  const contractQuery = useContract(contractId, { enabled: meQuery.isSuccess });
+  const periodsQuery = useBillingPeriods(contractId, { enabled: meQuery.isSuccess });
 
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      if (label.trim().length === 0) {
-        throw new ApiClientError(400, 'VALIDATION_ERROR', 'Label periode wajib diisi.');
-      }
-      return apiFetch<BillingPeriod>(`/api/v1/contracts/${contractId}/periods`, {
-        method: 'POST',
-        body: {
-          label: label.trim(),
-          startDate: startDate.trim(),
-          endDate: endDate.trim(),
-          ...(cutoffDate.trim().length > 0 ? { cutoffDate: cutoffDate.trim() } : {}),
-        },
-      });
-    },
-    onSuccess: async (created) => {
+  const createMutation = useCreatePeriod(contractId, {
+    onSuccess: (created) => {
       setFeedback({
         severity: 'success',
         message: `Periode ${created.label} (urutan ${created.sequence}) dibuat dan berstatus OPEN.`,
@@ -149,7 +99,6 @@ export default function BillingPeriodsPage() {
       setStartDate('');
       setEndDate('');
       setCutoffDate('');
-      await queryClient.invalidateQueries({ queryKey: ['periods', contractId] });
     },
     onError: (error) => {
       setFeedback({
@@ -160,18 +109,8 @@ export default function BillingPeriodsPage() {
     },
   });
 
-  const updateMutation = useMutation({
-    mutationFn: (current: EditState) =>
-      apiFetch<BillingPeriod>(`/api/v1/periods/${current.period.id}`, {
-        method: 'PATCH',
-        body: {
-          label: current.label.trim(),
-          startDate: current.startDate.trim(),
-          endDate: current.endDate.trim(),
-          cutoffDate: current.cutoffDate.trim(),
-        },
-      }),
-    onSuccess: async (updated) => {
+  const updateMutation = useUpdatePeriod(contractId, {
+    onSuccess: (updated) => {
       setEdit(null);
       setEditError(null);
       setFeedback({
@@ -179,7 +118,6 @@ export default function BillingPeriodsPage() {
         message: `Periode ${updated.label} diperbarui.`,
         details: [],
       });
-      await queryClient.invalidateQueries({ queryKey: ['periods', contractId] });
     },
     onError: (error) => {
       setEditError({
@@ -190,14 +128,8 @@ export default function BillingPeriodsPage() {
     },
   });
 
-  const closeMutation = useMutation({
-    mutationFn: (period: BillingPeriod) =>
-      apiFetch<BillingPeriod>(`/api/v1/periods/${period.id}/close`, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': createIdempotencyKey('close-period') },
-        body: { confirm: true },
-      }),
-    onSuccess: async (closed) => {
+  const closeMutation = useClosePeriod(contractId, {
+    onSuccess: (closed) => {
       setClosing(null);
       setCloseError(null);
       setFeedback({
@@ -205,7 +137,6 @@ export default function BillingPeriodsPage() {
         message: `Periode ${closed.label} ditutup dan dikunci.`,
         details: [],
       });
-      await queryClient.invalidateQueries({ queryKey: ['periods', contractId] });
     },
     onError: (error) => {
       setCloseError({
@@ -218,7 +149,20 @@ export default function BillingPeriodsPage() {
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setFeedback(null);
-    createMutation.mutate();
+    if (label.trim().length === 0) {
+      setFeedback({
+        severity: 'error',
+        message: 'Label periode wajib diisi.',
+        details: [],
+      });
+      return;
+    }
+    createMutation.mutate({
+      label: label.trim(),
+      startDate: startDate.trim(),
+      endDate: endDate.trim(),
+      ...(cutoffDate.trim().length > 0 ? { cutoffDate: cutoffDate.trim() } : {}),
+    });
   }
 
   if (meQuery.isLoading) {
@@ -553,7 +497,13 @@ export default function BillingPeriodsPage() {
                 variant="contained"
                 onClick={() => {
                   setEditError(null);
-                  updateMutation.mutate(edit);
+                  updateMutation.mutate({
+                    periodId: edit.period.id,
+                    label: edit.label,
+                    startDate: edit.startDate,
+                    endDate: edit.endDate,
+                    cutoffDate: edit.cutoffDate,
+                  });
                 }}
                 disabled={updateMutation.isPending}
               >
@@ -614,7 +564,7 @@ export default function BillingPeriodsPage() {
                 color="error"
                 onClick={() => {
                   setCloseError(null);
-                  closeMutation.mutate(closing);
+                  closeMutation.mutate(closing.id);
                 }}
                 disabled={closeMutation.isPending}
               >
