@@ -1461,6 +1461,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/dashboard:
+    get:
+      tags: [Reports]
+      operationId: getDashboard
+      description: Dashboard exception-first kontraktor — antrean approval sesuai role, pengajuan draft belum selesai, pengajuan stale, sertifikat overdue, retensi siap dilepas (event PHO/FHO CONFIRMED tanpa sertifikat release), dan event PHO/FHO yang menunggu konfirmasi owner. Hanya data organisasi kontraktor aktif.
+      responses:
+        '200':
+          description: Ringkasan dashboard
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/contracts/{contractId}/receivables:
     get:
       tags: [Billing]
@@ -4351,6 +4365,60 @@ components:
             type: object
             additionalProperties: true
         adjustments:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    DashboardView:
+      type: object
+      required:
+        [
+          asOf,
+          organizationId,
+          counts,
+          pendingApprovals,
+          staleApplications,
+          overdueCertificates,
+          retentionReady,
+          pendingHandoverEvents,
+          draftApplications,
+        ]
+      properties:
+        asOf:
+          type: string
+          format: date
+        organizationId:
+          type: string
+          format: uuid
+        counts:
+          type: object
+          additionalProperties: true
+        pendingApprovals:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        staleApplications:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        overdueCertificates:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        retentionReady:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        pendingHandoverEvents:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        draftApplications:
           type: array
           items:
             type: object

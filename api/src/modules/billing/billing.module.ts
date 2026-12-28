@@ -5,6 +5,8 @@ import { IdentityModule } from '../identity/auth.module';
 import { TaxModule } from '../tax/tax.module';
 import { AdvanceLedgerController } from './advance-ledger.controller';
 import { ArController } from './ar.controller';
+import { DashboardController } from './dashboard.controller';
+import { DashboardService } from './dashboard.service';
 import { ArService } from './ar.service';
 import { AdvanceLedgerService } from './advance-ledger.service';
 import { CertificatesController } from './certificates.controller';
@@ -38,6 +40,7 @@ import { PeriodsService } from './periods.service';
     RetentionController,
     PaymentsController,
     ArController,
+    DashboardController,
   ],
   providers: [
     PeriodsService,
@@ -51,6 +54,7 @@ import { PeriodsService } from './periods.service';
     RetentionService,
     PaymentsService,
     ArService,
+    DashboardService,
   ],
   exports: [PeriodsService, MeasurementsService, PaymentApplicationsService, CertificatesService],
 })

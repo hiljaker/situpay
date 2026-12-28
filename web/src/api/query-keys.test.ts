@@ -25,6 +25,7 @@ describe('query keys factory', () => {
 
   it('keeps key shapes stable', () => {
     expect(queryKeys.me()).toEqual(['me']);
+    expect(queryKeys.dashboard()).toEqual(['dashboard']);
     expect(queryKeys.contracts.detail('c1')).toEqual(['contract', 'c1']);
     expect(queryKeys.contracts.advanceLedger('c1')).toEqual(['advance-ledger', 'c1']);
     expect(queryKeys.contracts.retentionLedger('c1')).toEqual(['retention-ledger', 'c1']);

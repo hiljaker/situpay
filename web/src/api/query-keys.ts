@@ -9,6 +9,7 @@ export const queryKeys = {
   organization: {
     members: () => ['organization-members'] as const,
   },
+  dashboard: () => ['dashboard'] as const,
   invitations: {
     preview: (token: string) => ['invitation-preview', token] as const,
   },
