@@ -38,7 +38,7 @@ export function DocumentList({
             Dokumen
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            PDF dirender dari snapshot immutable oleh worker; dokumen READY siap diunduh dan
+            PDF dibuat dari snapshot yang tersimpan. Dokumen berstatus Siap dapat diunduh dan
             diverifikasi lewat QR.
           </Typography>
         </Box>

@@ -16,7 +16,7 @@ export const palette = {
   slateSoft: '#E2E8ED',
 } as const;
 
-const uiFont = "'Space Grotesk Variable', 'Space Grotesk', system-ui, sans-serif";
+const uiFont = "'IBM Plex Sans Variable', 'IBM Plex Sans', system-ui, sans-serif";
 const monoFont = "'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace";
 
 export const theme = createTheme({

@@ -1,16 +1,28 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Alert, Box, Button, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useForm } from 'react-hook-form';
 import { ApiClientError, apiFetch } from '@/lib/api';
+import { useMe } from '@/api/hooks/use-auth';
+import { authenticatedHomePath } from '@/lib/session';
 import { registerContractorSchema, type RegisterContractorValues } from '@/lib/auth-schemas';
 
 export default function RegisterPage() {
   const router = useRouter();
+  const meQuery = useMe();
+  const authenticatedPath = meQuery.isSuccess
+    ? authenticatedHomePath(meQuery.data.activeOrganization)
+    : null;
+
+  useEffect(() => {
+    if (authenticatedPath) {
+      router.replace(authenticatedPath);
+    }
+  }, [authenticatedPath, router]);
   const [formError, setFormError] = useState<string | null>(null);
   const {
     register,
@@ -34,6 +46,16 @@ export default function RegisterPage() {
       );
     }
   });
+
+  if (meQuery.isPending || authenticatedPath) {
+    return (
+      <Box sx={{ maxWidth: 440, mx: 'auto', px: 2, py: { xs: 6, md: 9 } }}>
+        <Typography color="text.secondary">
+          {authenticatedPath ? 'Mengalihkan ke halaman Anda…' : 'Memeriksa sesi…'}
+        </Typography>
+      </Box>
+    );
+  }
 
   return (
     <Box sx={{ maxWidth: 480, mx: 'auto', px: 2, py: { xs: 6, md: 9 } }}>

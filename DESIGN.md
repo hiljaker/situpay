@@ -43,7 +43,7 @@ Aturan kontras: teks utama `ink` di atas `canvas`/`surface`; teks di atas `ink` 
 
 ## 4. Tipografi
 
-- **UI & display:** `Space Grotesk` (self-hosted via `@fontsource-variable/space-grotesk`).
+- **UI & display:** `IBM Plex Sans` (self-hosted via `@fontsource-variable/ibm-plex-sans`) — lebih formal dan netral untuk dokumen finansial.
 - **Angka, kode, nomor dokumen, nominal:** `IBM Plex Mono` (self-hosted via `@fontsource/ibm-plex-mono`).
 - Base 16px; skala: display 44/40, h1 32/28, h2 24/22, h3 20/18, body 16/24, small 14/20, micro 12/16.
 - Nominal uang: `font-variant-numeric: tabular-nums`, rata kanan, tidak pernah dipotong dengan elipsis.
@@ -82,7 +82,7 @@ Target WCAG 2.1 AA: kontras ≥ 4.5:1 untuk teks normal, 3:1 untuk teks besar & 
 
 ## 9. Aset gambar & maskot
 
-- Maskot Tupi dan ilustrasi konstruksi **digenerate khusus** untuk Situpay (bukan Undraw/Storyset/blob 3D), disimpan di `web/public/images/` dengan nama deskriptif.
+- Maskot Tupi memakai ilustrasi tupai Twemoji (CC-BY 4.0, atribusi di `web/public/images/CREDITS.md`) yang disimpan di `web/public/images/tupi-mascot.svg`; tidak memakai aset berlisensi tidak jelas.
 - Gaya: gambar vektor/flat 2–3 warna dari palet (`ink`, `oxide`, `canvas`, aksen `amber`/`moss`), garis tegas, bentuk sederhana, ekspresi tupai yang tenang dan teliti (bukan maskot hiperaktif).
 - Landing page memakai satu ilustrasi utama yang menjelaskan alur (tupai menata koin/retensi di rak ledger), bukan kumpulan kartu fitur generik.
 - Setiap gambar wajib punya `alt` yang menjelaskan fungsinya; dekoratif memakai `alt=""`.
