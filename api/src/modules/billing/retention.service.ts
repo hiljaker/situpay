@@ -9,6 +9,7 @@ import { AuditService } from '../audit/audit.service';
 import { NumberSequenceService } from '../contracts/number-sequence.service';
 import type { AuthContext } from '../identity/auth.types';
 import { TaxRuleSetsService } from '../tax/tax-rule-sets.service';
+import { DocumentsService } from '../documents/documents.service';
 import { CertificatesService } from './certificates.service';
 import type { CertificateView } from './certificates.service';
 import type { CreateRetentionReleaseDto } from './dto/retention.dto';
@@ -81,6 +82,7 @@ export class RetentionService {
     private readonly sequences: NumberSequenceService,
     private readonly taxRuleSets: TaxRuleSetsService,
     private readonly certificates: CertificatesService,
+    private readonly documents: DocumentsService,
   ) {}
 
   async getLedger(auth: AuthContext, contractId: string): Promise<RetentionLedgerView> {
@@ -371,6 +373,7 @@ export class RetentionService {
         },
         client: tx,
       });
+      await this.documents.createCertificateDocuments(tx, certificate.id);
       return certificate.id;
     });
     return this.certificates.get(auth, certificateId);

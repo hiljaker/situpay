@@ -22,6 +22,7 @@ import {
   useSubmitChangeOrder,
   useUpdateChangeOrder,
 } from '@/api/hooks/use-change-orders';
+import { DocumentList } from '@/components/document-list';
 import { ApiClientError } from '@/lib/api';
 import {
   CHANGE_ORDER_STATUS_LABELS,
@@ -664,6 +665,8 @@ export default function ChangeOrderDetailPage() {
                 ) : null}
               </Stack>
             ) : null}
+
+            <DocumentList entityType="ChangeOrder" entityId={changeOrderId} />
           </Stack>
         </Stack>
 

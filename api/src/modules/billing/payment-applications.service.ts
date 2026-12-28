@@ -17,6 +17,7 @@ import { PrismaService } from '../../platform/prisma/prisma.service';
 import { ApprovalsService } from '../approvals/approvals.service';
 import type { ApprovalRequestView } from '../approvals/approvals.service';
 import { AuditService } from '../audit/audit.service';
+import { DocumentsService } from '../documents/documents.service';
 import { NumberSequenceService } from '../contracts/number-sequence.service';
 import type { AuthContext } from '../identity/auth.types';
 import { TaxRuleSetsService } from '../tax/tax-rule-sets.service';
@@ -279,6 +280,7 @@ export class PaymentApplicationsService {
     private readonly sequences: NumberSequenceService,
     private readonly taxRuleSets: TaxRuleSetsService,
     private readonly approvals: ApprovalsService,
+    private readonly documents: DocumentsService,
   ) {}
 
   async createDraft(auth: AuthContext, periodId: string): Promise<PaymentApplicationView> {
@@ -2070,6 +2072,7 @@ export class PaymentApplicationsService {
         },
         client: tx,
       });
+      await this.documents.createCertificateDocuments(tx, certificate.id);
     });
 
     return this.viewById(applicationId);

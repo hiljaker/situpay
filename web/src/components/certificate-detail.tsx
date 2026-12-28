@@ -23,11 +23,11 @@ import { ApiClientError } from '@/lib/api';
 import {
   CERTIFICATE_KIND_LABELS,
   PAYMENT_STATUS_LABELS,
-  documentStatusLabel,
   type CertificateAdjustment,
 } from '@/lib/certificates';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
 import { AmountSummary } from './amount-summary';
+import { DocumentList } from './document-list';
 
 const ADJUSTMENT_CATEGORY_LABELS: Record<CertificateAdjustment['category'], string> = {
   CORRECTION: 'Koreksi',
@@ -420,61 +420,7 @@ export function CertificateDetail({
           )}
         </Paper>
 
-        <Paper sx={{ p: 2.5 }}>
-          <Typography variant="h3" component="h2" sx={{ mb: 1.5 }}>
-            Dokumen
-          </Typography>
-          {certificate.documents.length === 0 ? (
-            <Typography color="text.secondary">
-              Dokumen PDF sertifikat & invoice belum dibuat untuk sertifikat ini. Status dokumen
-              (PENDING / READY / FAILED) akan muncul di sini setelah modul dokumen dan job render
-              tersedia.
-            </Typography>
-          ) : (
-            <TableContainer>
-              <Table size="small" aria-label="Dokumen sertifikat">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Jenis</TableCell>
-                    <TableCell>Berkas</TableCell>
-                    <TableCell>Status</TableCell>
-                    <TableCell align="right">Aksi</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {certificate.documents.map((document) => (
-                    <TableRow key={document.id}>
-                      <TableCell>{document.type}</TableCell>
-                      <TableCell>{document.fileName ?? '—'}</TableCell>
-                      <TableCell>
-                        <Chip
-                          size="small"
-                          label={documentStatusLabel(document.status)}
-                          color={
-                            document.status === 'READY'
-                              ? 'success'
-                              : document.status === 'FAILED'
-                                ? 'error'
-                                : 'warning'
-                          }
-                        />
-                      </TableCell>
-                      <TableCell align="right">
-                        {document.url ? (
-                          <Button href={document.url} size="small" target="_blank" rel="noreferrer">
-                            Unduh
-                          </Button>
-                        ) : (
-                          '—'
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )}
-        </Paper>
+        <DocumentList entityType="PaymentCertificate" entityId={certificateId} />
       </Stack>
     </Box>
   );

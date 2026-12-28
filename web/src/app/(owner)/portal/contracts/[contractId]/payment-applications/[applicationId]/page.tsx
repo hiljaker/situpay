@@ -24,6 +24,7 @@ import {
   Typography,
 } from '@mui/material';
 import { AmountSummary } from '@/components/amount-summary';
+import { DocumentList } from '@/components/document-list';
 import { useContract } from '@/api/hooks/use-contracts';
 import {
   useOwnerDecidePaymentApplication,
@@ -673,6 +674,8 @@ export default function OwnerPaymentApplicationDetailPage() {
             </TableContainer>
           </Paper>
         ) : null}
+
+        <DocumentList entityType="PaymentApplication" entityId={applicationId} />
       </Stack>
 
       <Dialog

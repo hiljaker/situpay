@@ -29,7 +29,8 @@ export class HealthController {
       ready = false;
     }
 
-    const storageEndpoint = this.config.get<string>('S3_ENDPOINT');
+    const nodeEnv = this.config.get<string>('NODE_ENV', 'development');
+    const storageEndpoint = nodeEnv === 'test' ? undefined : this.config.get<string>('S3_ENDPOINT');
     if (storageEndpoint) {
       try {
         const controller = new AbortController();

@@ -6,11 +6,13 @@ import { CsrfGuard } from './platform/http/csrf.guard';
 import { HttpPlatformModule } from './platform/http/http-platform.module';
 import { ObservabilityModule } from './platform/observability/observability.module';
 import { PrismaModule } from './platform/prisma/prisma.module';
+import { StorageModule } from './platform/storage/storage.module';
 import { HealthController } from './health.controller';
 import { ApprovalsModule } from './modules/approvals/approvals.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { ContractsModule } from './modules/contracts/contracts.module';
+import { DocumentsModule } from './modules/documents/documents.module';
 import { IdentityModule } from './modules/identity/auth.module';
 import { InvitationsModule } from './modules/invitations/invitations.module';
 import { JobsModule } from './modules/jobs/jobs.module';
@@ -29,6 +31,7 @@ import { ProjectsModule } from './modules/projects/projects.module';
     HttpPlatformModule,
     ObservabilityModule,
     PrismaModule,
+    StorageModule,
     AuditModule,
     ApprovalsModule,
     IdentityModule,
@@ -37,6 +40,7 @@ import { ProjectsModule } from './modules/projects/projects.module';
     InvitationsModule,
     ProjectsModule,
     ContractsModule,
+    DocumentsModule,
     BillingModule,
     PolicyPresetsModule,
     TaxModule,

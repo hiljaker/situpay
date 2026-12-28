@@ -26,6 +26,7 @@ import {
 import { useOwnerDecideChangeOrder } from '@/api/hooks/use-change-orders';
 import { useChangeOrder } from '@/api/hooks/use-change-orders';
 import { useContract } from '@/api/hooks/use-contracts';
+import { DocumentList } from '@/components/document-list';
 import { ApiClientError } from '@/lib/api';
 import { CHANGE_ORDER_STATUS_LABELS } from '@/lib/change-orders';
 import { formatNumber, formatRupiah } from '@/lib/format';
@@ -305,6 +306,8 @@ export default function OwnerChangeOrderDetailPage() {
             </Table>
           </TableContainer>
         </Paper>
+
+        <DocumentList entityType="ChangeOrder" entityId={changeOrderId} />
       </Stack>
 
       <Dialog

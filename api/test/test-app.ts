@@ -23,7 +23,7 @@ export async function createTestApp(): Promise<{
 
 export async function resetDatabase(prisma: PrismaService): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE audit_events, idempotency_keys, jobs, policy_presets, approval_steps, approval_requests, payment_allocations, payments, retention_ledger_entries, handover_events, application_adjustments, application_lines, certificate_lines, payment_certificates, tax_rule_sets, payment_application_revisions, payment_applications, progress_measurement_lines, progress_measurements, billing_periods, change_order_lines, change_orders, advance_ledger_entries, sov_imports, sov_items, contract_versions, contracts, project_owner_access, invitations, projects, memberships, sessions, users, organizations RESTART IDENTITY CASCADE',
+    'TRUNCATE audit_events, idempotency_keys, jobs, documents, policy_presets, approval_steps, approval_requests, payment_allocations, payments, retention_ledger_entries, handover_events, application_adjustments, application_lines, certificate_lines, payment_certificates, tax_rule_sets, payment_application_revisions, payment_applications, progress_measurement_lines, progress_measurements, billing_periods, change_order_lines, change_orders, advance_ledger_entries, sov_imports, sov_items, contract_versions, contracts, project_owner_access, invitations, projects, memberships, sessions, users, organizations RESTART IDENTITY CASCADE',
   );
 }
 

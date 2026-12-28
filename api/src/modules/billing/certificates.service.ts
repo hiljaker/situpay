@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { PaymentCertificateKind, Prisma } from '@prisma/client';
+import type { DocumentStatus, DocumentType, PaymentCertificateKind, Prisma } from '@prisma/client';
 import { ApiError } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import type { AuthContext } from '../identity/auth.types';
@@ -28,6 +28,18 @@ export interface CertificateAdjustmentView {
   affectsInvoiceDpp: boolean;
   referenceCertificateId: string | null;
   metadata: unknown;
+}
+
+export interface CertificateDocumentView {
+  id: string;
+  documentType: DocumentType;
+  documentNumber: string;
+  revision: number;
+  status: DocumentStatus;
+  verificationCode: string;
+  createdAt: Date;
+  readyAt: Date | null;
+  downloadUrl: string;
 }
 
 export interface CertificateView {
@@ -74,7 +86,7 @@ export interface CertificateView {
   taxRuleSet: { id: string; code: string; name: string } | null;
   lines: CertificateLineView[];
   adjustments: CertificateAdjustmentView[];
-  documents: [];
+  documents: CertificateDocumentView[];
 }
 
 const CERTIFICATE_INCLUDE = {
@@ -180,6 +192,41 @@ export class CertificatesService {
       },
       select: { certificateId: true, direction: true, amount: true },
     });
+    const certificateDocuments = await this.prisma.document.findMany({
+      where: {
+        entityType: 'PaymentCertificate',
+        entityId: { in: certificates.map((certificate) => certificate.id) },
+      },
+      orderBy: [{ documentType: 'asc' }, { createdAt: 'asc' }],
+      select: {
+        id: true,
+        entityId: true,
+        documentType: true,
+        documentNumber: true,
+        revision: true,
+        status: true,
+        verificationCode: true,
+        createdAt: true,
+        readyAt: true,
+      },
+    });
+    const documentsByCertificate = new Map<string, CertificateDocumentView[]>();
+    for (const document of certificateDocuments) {
+      const entry: CertificateDocumentView = {
+        id: document.id,
+        documentType: document.documentType,
+        documentNumber: document.documentNumber,
+        revision: document.revision,
+        status: document.status,
+        verificationCode: document.verificationCode,
+        createdAt: document.createdAt,
+        readyAt: document.readyAt,
+        downloadUrl: `/api/v1/documents/${document.id}/download`,
+      };
+      const list = documentsByCertificate.get(document.entityId) ?? [];
+      list.push(entry);
+      documentsByCertificate.set(document.entityId, list);
+    }
     const paidByCertificate = new Map<string, bigint>();
     for (const allocation of allocations) {
       const signed = allocation.direction === 'ALLOCATE' ? allocation.amount : -allocation.amount;
@@ -285,7 +332,7 @@ export class CertificatesService {
             note: line.note,
           })),
         adjustments: parseSnapshotAdjustments(certificate.snapshot),
-        documents: [],
+        documents: documentsByCertificate.get(certificate.id) ?? [],
       };
     });
   }

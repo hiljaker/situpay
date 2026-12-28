@@ -8,6 +8,7 @@ import type {
   ApprovalEntitySummary,
 } from '../approvals/approval-handlers.registry';
 import { AuditService } from '../audit/audit.service';
+import { DocumentsService } from '../documents/documents.service';
 
 @Injectable()
 export class PaymentApplicationApprovalHandler implements ApprovalDomainHandler, OnModuleInit {
@@ -17,6 +18,7 @@ export class PaymentApplicationApprovalHandler implements ApprovalDomainHandler,
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly registry: ApprovalHandlersRegistry,
+    private readonly documents: DocumentsService,
   ) {}
 
   onModuleInit(): void {
@@ -45,6 +47,7 @@ export class PaymentApplicationApprovalHandler implements ApprovalDomainHandler,
       },
       client: context.client,
     });
+    await this.documents.createPaymentApplicationDocument(context.client, application.id);
   }
 
   async onChangesRequested(context: ApprovalDecisionContext): Promise<void> {

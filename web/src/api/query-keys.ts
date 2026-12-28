@@ -81,4 +81,10 @@ export const queryKeys = {
   taxRuleSets: {
     list: () => ['tax-rule-sets'] as const,
   },
+  documents: {
+    list: (entityType: string, entityId: string) => ['documents', entityType, entityId] as const,
+  },
+  verify: {
+    detail: (code: string) => ['verify', code] as const,
+  },
 } as const;
