@@ -1398,6 +1398,69 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/payment-applications/{applicationId}/owner-decision:
+    post:
+      tags: [Billing]
+      operationId: decidePaymentApplicationByOwner
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [CERTIFY, REQUEST_CHANGES, REJECT]
+                comment:
+                  type: string
+                  maxLength: 2000
+                  description: Wajib untuk REQUEST_CHANGES dan REJECT
+                certifiedLines:
+                  type: array
+                  description: Wajib untuk CERTIFY; satu entri untuk setiap baris pengajuan
+                  items:
+                    type: object
+                    required: [sovItemId]
+                    properties:
+                      sovItemId:
+                        type: string
+                        format: uuid
+                      certifiedCumQty:
+                        type: string
+                        description: Untuk item QUANTITY; prev certified ≤ certified ≤ claimed
+                      certifiedCumBp:
+                        type: integer
+                        description: Untuk item WEIGHT; 0..10000
+                      note:
+                        type: string
+                        maxLength: 500
+                        description: Wajib bila certified < claimed pada baris tersebut
+      responses:
+        '200':
+          description: Keputusan owner tersimpan (status CERTIFIED/CHANGES_REQUESTED/REJECTED) beserta certifiedLines
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentApplicationView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: CERTIFIED_ABOVE_CLAIM, CERTIFIED_BELOW_PREVIOUS, CERTIFIED_NOTE_REQUIRED, CERTIFIED_VALUE_INVALID, atau APPLICATION_NOT_IN_OWNER_REVIEW
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/contracts/{contractId}/position:
     get:
       tags: [Billing]

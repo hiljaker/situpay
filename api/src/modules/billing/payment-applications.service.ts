@@ -23,6 +23,7 @@ import { TaxRuleSetsService } from '../tax/tax-rule-sets.service';
 import type {
   CreateApplicationRevisionDto,
   ListPaymentApplicationsQueryDto,
+  PaymentApplicationOwnerDecisionDto,
   UpdateApplicationDraftDto,
 } from './dto/payment-applications.dto';
 
@@ -72,6 +73,14 @@ export interface ApplicationRevisionView {
   adjustments: ApplicationAdjustmentView[];
 }
 
+export interface CertifiedLineView {
+  sovItemId: string;
+  certifiedCumQty: string | null;
+  certifiedCumBp: number | null;
+  certifiedCumValue: number;
+  note: string | null;
+}
+
 export interface PaymentApplicationView {
   id: string;
   contractId: string;
@@ -109,6 +118,12 @@ export interface PaymentApplicationView {
     comment: string | null;
     decidedAt: Date | null;
   } | null;
+  ownerDecision: string | null;
+  ownerDecisionComment: string | null;
+  ownerDecidedAt: Date | null;
+  ownerDecidedByUserId: string | null;
+  certifiedByUserId: string | null;
+  certifiedLines: CertifiedLineView[] | null;
 }
 
 export interface ApplicationPreviewView {
@@ -195,6 +210,30 @@ function toMoney(value: bigint): number {
     throw new Error('Nominal di luar rentang aman JSON');
   }
   return Number(value);
+}
+
+function parseCertifiedLines(raw: Prisma.JsonValue | null): CertifiedLineView[] | null {
+  if (!Array.isArray(raw)) {
+    return null;
+  }
+  const result: CertifiedLineView[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      return null;
+    }
+    const record = entry as Record<string, unknown>;
+    if (typeof record.sovItemId !== 'string' || typeof record.certifiedCumValue !== 'number') {
+      continue;
+    }
+    result.push({
+      sovItemId: record.sovItemId,
+      certifiedCumQty: typeof record.certifiedCumQty === 'string' ? record.certifiedCumQty : null,
+      certifiedCumBp: typeof record.certifiedCumBp === 'number' ? record.certifiedCumBp : null,
+      certifiedCumValue: record.certifiedCumValue,
+      note: typeof record.note === 'string' ? record.note : null,
+    });
+  }
+  return result;
 }
 
 function todayGmt7(): string {
@@ -1353,6 +1392,411 @@ export class PaymentApplicationsService {
     }
   }
 
+  async ownerDecision(
+    auth: AuthContext,
+    applicationId: string,
+    dto: PaymentApplicationOwnerDecisionDto,
+  ): Promise<PaymentApplicationView> {
+    const comment = dto.comment?.trim() ?? '';
+    if (dto.decision !== 'CERTIFY' && comment.length === 0) {
+      throw ApiError.validation('Komentar wajib diisi untuk REQUEST_CHANGES atau REJECT', [
+        { field: 'comment', reason: 'required_for_decision' },
+      ]);
+    }
+    const storedComment = comment.length > 0 ? comment : null;
+
+    await this.prisma.$transaction(async (tx) => {
+      const candidate = await tx.paymentApplication.findFirst({
+        where: {
+          id: applicationId,
+          contract: {
+            status: { in: ['ACTIVE', 'CLOSED'] },
+            project: {
+              ownerOrgId: auth.organizationId,
+              ownerAccess: { some: { userId: auth.userId } },
+            },
+          },
+        },
+        select: { id: true, status: true },
+      });
+      if (!candidate) {
+        throw ApiError.notFound('Pengajuan pembayaran tidak ditemukan');
+      }
+      if (candidate.status !== 'OWNER_REVIEW') {
+        if (candidate.status === 'CHANGES_REQUESTED') {
+          const approved = await tx.approvalRequest.findFirst({
+            where: {
+              entityType: 'PAYMENT_APPLICATION',
+              entityId: candidate.id,
+              status: 'APPROVED',
+            },
+            select: { id: true },
+          });
+          if (!approved) {
+            throw ApiError.notFound('Pengajuan pembayaran tidak ditemukan');
+          }
+        } else if (candidate.status === 'DRAFT' || candidate.status === 'INTERNAL_REVIEW') {
+          throw ApiError.notFound('Pengajuan pembayaran tidak ditemukan');
+        }
+        throw ApiError.conflict(
+          'APPLICATION_NOT_IN_OWNER_REVIEW',
+          `Pengajuan berstatus ${candidate.status} tidak menunggu keputusan owner`,
+        );
+      }
+      await tx.$queryRaw`
+        SELECT id FROM payment_applications WHERE id = ${candidate.id}::uuid FOR UPDATE
+      `;
+      const application = await tx.paymentApplication.findUniqueOrThrow({
+        where: { id: candidate.id },
+        include: { contract: true },
+      });
+      if (application.status !== 'OWNER_REVIEW') {
+        throw ApiError.conflict(
+          'APPLICATION_NOT_IN_OWNER_REVIEW',
+          `Pengajuan berstatus ${application.status} tidak menunggu keputusan owner`,
+        );
+      }
+      const revisionId = application.currentRevisionId;
+      if (!revisionId) {
+        throw ApiError.conflict(
+          'APPLICATION_STATE_CONFLICT',
+          'Revisi aktif pengajuan tidak ditemukan',
+        );
+      }
+      const revision = await tx.paymentApplicationRevision.findUniqueOrThrow({
+        where: { id: revisionId },
+        include: {
+          lines: { include: { sovItem: true } },
+          measurement: { include: { lines: true } },
+        },
+      });
+      const now = new Date();
+
+      if (dto.decision === 'REQUEST_CHANGES') {
+        await tx.paymentApplication.update({
+          where: { id: application.id },
+          data: {
+            status: 'CHANGES_REQUESTED',
+            ownerDecision: 'REQUEST_CHANGES',
+            ownerDecisionComment: storedComment,
+            ownerDecidedAt: now,
+            ownerDecidedByUserId: auth.userId,
+            updatedAt: now,
+          },
+        });
+        await this.audit.record({
+          auth,
+          organizationId: application.contract.contractorOrgId,
+          entityType: 'PaymentApplication',
+          entityId: application.id,
+          action: 'payment_application.owner_changes_requested',
+          summary: `Owner meminta perubahan pengajuan ${application.number}`,
+          metadata: {
+            contractId: application.contractId,
+            periodId: application.periodId,
+            revisionNo: revision.revisionNo,
+            comment: storedComment,
+          },
+          client: tx,
+        });
+        return;
+      }
+
+      if (dto.decision === 'REJECT') {
+        await tx.paymentApplication.update({
+          where: { id: application.id },
+          data: {
+            status: 'REJECTED',
+            ownerDecision: 'REJECT',
+            ownerDecisionComment: storedComment,
+            ownerDecidedAt: now,
+            ownerDecidedByUserId: auth.userId,
+            updatedAt: now,
+          },
+        });
+        await this.audit.record({
+          auth,
+          organizationId: application.contract.contractorOrgId,
+          entityType: 'PaymentApplication',
+          entityId: application.id,
+          action: 'payment_application.owner_rejected',
+          summary: `Owner menolak pengajuan ${application.number}`,
+          metadata: {
+            contractId: application.contractId,
+            periodId: application.periodId,
+            revisionNo: revision.revisionNo,
+            comment: storedComment,
+          },
+          client: tx,
+        });
+        return;
+      }
+
+      if (!dto.certifiedLines || dto.certifiedLines.length === 0) {
+        throw ApiError.validation('certifiedLines wajib diisi untuk keputusan CERTIFY', [
+          { field: 'certifiedLines', reason: 'required_for_certify' },
+        ]);
+      }
+      const linesByItem = new Map(revision.lines.map((line) => [line.sovItemId, line] as const));
+      const seen = new Set<string>();
+      const normalized: {
+        sovItemId: string;
+        certifiedCumQty: string | null;
+        certifiedCumBp: number | null;
+        certifiedCumValue: bigint;
+        note: string | null;
+      }[] = [];
+      const valueDetails: ErrorDetail[] = [];
+      const aboveDetails: ErrorDetail[] = [];
+      const belowDetails: ErrorDetail[] = [];
+      const noteDetails: ErrorDetail[] = [];
+
+      for (let index = 0; index < dto.certifiedLines.length; index += 1) {
+        const input = dto.certifiedLines[index];
+        if (!input) {
+          continue;
+        }
+        if (seen.has(input.sovItemId)) {
+          throw ApiError.validation('sovItemId duplikat dalam certifiedLines', [
+            { field: `certifiedLines.${index}.sovItemId`, reason: 'duplicate_sov_item' },
+          ]);
+        }
+        seen.add(input.sovItemId);
+        const line = linesByItem.get(input.sovItemId);
+        if (!line) {
+          throw ApiError.validation('Item tidak termasuk cakupan revisi pengajuan ini', [
+            { field: `certifiedLines.${index}.sovItemId`, reason: 'not_in_revision_scope' },
+          ]);
+        }
+        const item = line.sovItem;
+        const note = input.note?.trim() ? input.note.trim() : null;
+
+        if (item.measurementMode === 'QUANTITY') {
+          const certifiedCumQty = input.certifiedCumQty;
+          const modeDetails: ErrorDetail[] = [];
+          if (certifiedCumQty === undefined) {
+            modeDetails.push({
+              field: `certifiedLines.${index}.certifiedCumQty`,
+              reason: 'required_for_quantity_mode',
+            });
+          }
+          if (input.certifiedCumBp !== undefined) {
+            modeDetails.push({
+              field: `certifiedLines.${index}.certifiedCumBp`,
+              reason: 'forbidden_for_quantity_mode',
+            });
+          }
+          if (certifiedCumQty === undefined || modeDetails.length > 0) {
+            valueDetails.push(...modeDetails);
+            continue;
+          }
+          let certifiedScaled: bigint;
+          try {
+            certifiedScaled = parseScaledDecimal(certifiedCumQty, 4);
+          } catch {
+            valueDetails.push({
+              field: `certifiedLines.${index}.certifiedCumQty`,
+              reason: 'invalid_decimal',
+            });
+            continue;
+          }
+          const claimedScaled = line.claimedCumQty
+            ? parseScaledDecimal(line.claimedCumQty.toString(), 4)
+            : 0n;
+          const prevScaled = line.prevCertifiedCumQty
+            ? parseScaledDecimal(line.prevCertifiedCumQty.toString(), 4)
+            : 0n;
+          if (certifiedScaled > claimedScaled) {
+            aboveDetails.push({
+              field: `certifiedLines.${index}.certifiedCumQty`,
+              reason: 'above_claim',
+              code: item.code,
+              claimedProgress: line.claimedCumQty?.toString() ?? '0',
+              value: certifiedCumQty,
+            });
+            continue;
+          }
+          if (certifiedScaled < prevScaled) {
+            belowDetails.push({
+              field: `certifiedLines.${index}.certifiedCumQty`,
+              reason: 'below_previous',
+              code: item.code,
+              previousProgress: line.prevCertifiedCumQty?.toString() ?? '0',
+              value: certifiedCumQty,
+            });
+            continue;
+          }
+          if (certifiedScaled < claimedScaled && note === null) {
+            noteDetails.push({
+              field: `certifiedLines.${index}.note`,
+              reason: 'required_when_lower_than_claim',
+              code: item.code,
+            });
+          }
+          if (item.unitRate === null) {
+            throw new Error('Item QUANTITY tidak memiliki unitRate');
+          }
+          const value = quantityTimesRateToRupiah(certifiedCumQty, item.unitRate.toString());
+          normalized.push({
+            sovItemId: item.id,
+            certifiedCumQty,
+            certifiedCumBp: null,
+            certifiedCumValue: value,
+            note,
+          });
+        } else {
+          const certifiedCumBp = input.certifiedCumBp;
+          const modeDetails: ErrorDetail[] = [];
+          if (certifiedCumBp === undefined) {
+            modeDetails.push({
+              field: `certifiedLines.${index}.certifiedCumBp`,
+              reason: 'required_for_weight_mode',
+            });
+          }
+          if (input.certifiedCumQty !== undefined) {
+            modeDetails.push({
+              field: `certifiedLines.${index}.certifiedCumQty`,
+              reason: 'forbidden_for_weight_mode',
+            });
+          }
+          if (certifiedCumBp === undefined || modeDetails.length > 0) {
+            valueDetails.push(...modeDetails);
+            continue;
+          }
+          if (!Number.isInteger(certifiedCumBp) || certifiedCumBp < 0 || certifiedCumBp > 10_000) {
+            valueDetails.push({
+              field: `certifiedLines.${index}.certifiedCumBp`,
+              reason: 'out_of_range',
+              min: 0,
+              max: 10_000,
+              value: certifiedCumBp,
+            });
+            continue;
+          }
+          const claimedBp = line.claimedCumBp ?? 0;
+          const prevBp = line.prevCertifiedCumBp ?? 0;
+          if (certifiedCumBp > claimedBp) {
+            aboveDetails.push({
+              field: `certifiedLines.${index}.certifiedCumBp`,
+              reason: 'above_claim',
+              code: item.code,
+              claimedProgress: claimedBp,
+              value: certifiedCumBp,
+            });
+            continue;
+          }
+          if (certifiedCumBp < prevBp) {
+            belowDetails.push({
+              field: `certifiedLines.${index}.certifiedCumBp`,
+              reason: 'below_previous',
+              code: item.code,
+              previousProgress: prevBp,
+              value: certifiedCumBp,
+            });
+            continue;
+          }
+          if (certifiedCumBp < claimedBp && note === null) {
+            noteDetails.push({
+              field: `certifiedLines.${index}.note`,
+              reason: 'required_when_lower_than_claim',
+              code: item.code,
+            });
+          }
+          const value = weightedValueToRupiah(item.amount, certifiedCumBp);
+          normalized.push({
+            sovItemId: item.id,
+            certifiedCumQty: null,
+            certifiedCumBp,
+            certifiedCumValue: value,
+            note,
+          });
+        }
+      }
+
+      if (valueDetails.length > 0) {
+        throw ApiError.conflict(
+          'CERTIFIED_VALUE_INVALID',
+          'Nilai sertifikasi per item tidak valid',
+          valueDetails,
+        );
+      }
+      if (aboveDetails.length > 0) {
+        throw ApiError.conflict(
+          'CERTIFIED_ABOVE_CLAIM',
+          'Nilai tersertifikasi melebihi klaim pengajuan',
+          aboveDetails,
+        );
+      }
+      if (belowDetails.length > 0) {
+        throw ApiError.conflict(
+          'CERTIFIED_BELOW_PREVIOUS',
+          'Nilai tersertifikasi di bawah progres tersertifikasi sebelumnya',
+          belowDetails,
+        );
+      }
+      if (noteDetails.length > 0) {
+        throw ApiError.conflict(
+          'CERTIFIED_NOTE_REQUIRED',
+          'Alasan per baris wajib diisi bila nilai tersertifikasi lebih rendah dari klaim',
+          noteDetails,
+        );
+      }
+      if (seen.size !== revision.lines.length) {
+        const missing = revision.lines
+          .filter((line) => !seen.has(line.sovItemId))
+          .map((line) => ({ sovItemId: line.sovItemId, code: line.sovItem.code }));
+        throw ApiError.validation('Semua baris pengajuan wajib memiliki angka tersertifikasi', [
+          { field: 'certifiedLines', reason: 'missing_revision_lines', missing },
+        ]);
+      }
+
+      const certifiedJson = normalized.map((entry) => ({
+        sovItemId: entry.sovItemId,
+        certifiedCumQty: entry.certifiedCumQty,
+        certifiedCumBp: entry.certifiedCumBp,
+        certifiedCumValue: toMoney(entry.certifiedCumValue),
+        note: entry.note,
+      }));
+      const totalCertifiedValue = normalized.reduce(
+        (sum, entry) => sum + entry.certifiedCumValue,
+        0n,
+      );
+      await tx.paymentApplication.update({
+        where: { id: application.id },
+        data: {
+          status: 'CERTIFIED',
+          certifiedAt: now,
+          certifiedByUserId: auth.userId,
+          ownerDecision: 'CERTIFY',
+          ownerDecisionComment: storedComment,
+          ownerDecidedAt: now,
+          ownerDecidedByUserId: auth.userId,
+          certifiedLines: certifiedJson as unknown as Prisma.InputJsonArray,
+          updatedAt: now,
+        },
+      });
+      await this.audit.record({
+        auth,
+        organizationId: application.contract.contractorOrgId,
+        entityType: 'PaymentApplication',
+        entityId: application.id,
+        action: 'payment_application.owner_certified',
+        summary: `Owner menyertifikasi pengajuan ${application.number}`,
+        metadata: {
+          contractId: application.contractId,
+          periodId: application.periodId,
+          revisionNo: revision.revisionNo,
+          comment: storedComment,
+          lineCount: normalized.length,
+          certifiedCumValue: totalCertifiedValue.toString(),
+        },
+        client: tx,
+      });
+    });
+
+    return this.viewById(applicationId);
+  }
+
   private async computeStaleFlags(
     client: Prisma.TransactionClient | PrismaService,
     params: {
@@ -1445,6 +1889,27 @@ export class PaymentApplicationsService {
     comment: string | null;
     decidedAt: Date | null;
   } | null> {
+    const application = await this.prisma.paymentApplication.findUnique({
+      where: { id: applicationId },
+      select: {
+        status: true,
+        ownerDecision: true,
+        ownerDecisionComment: true,
+        ownerDecidedAt: true,
+      },
+    });
+    if (
+      application &&
+      ((application.status === 'CHANGES_REQUESTED' &&
+        application.ownerDecision === 'REQUEST_CHANGES') ||
+        (application.status === 'REJECTED' && application.ownerDecision === 'REJECT'))
+    ) {
+      return {
+        status: application.status,
+        comment: application.ownerDecisionComment,
+        decidedAt: application.ownerDecidedAt,
+      };
+    }
     const request = await this.prisma.approvalRequest.findFirst({
       where: {
         entityType: 'PAYMENT_APPLICATION',
@@ -1607,6 +2072,12 @@ export class PaymentApplicationsService {
         claimedCurrentValue: claimedCumValue - prevCertifiedCumValue,
       },
       latestDecision: null,
+      ownerDecision: application.ownerDecision,
+      ownerDecisionComment: application.ownerDecisionComment,
+      ownerDecidedAt: application.ownerDecidedAt,
+      ownerDecidedByUserId: application.ownerDecidedByUserId,
+      certifiedByUserId: application.certifiedByUserId,
+      certifiedLines: parseCertifiedLines(application.certifiedLines),
     };
   }
 }

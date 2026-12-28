@@ -52,6 +52,7 @@ const requiredOperations = [
   'post /api/v1/payment-applications/{applicationId}/submit',
   'post /api/v1/payment-applications/{applicationId}/revisions',
   'post /api/v1/payment-applications/{applicationId}/cancel',
+  'post /api/v1/payment-applications/{applicationId}/owner-decision',
   'get /api/v1/periods/{periodId}',
   'patch /api/v1/periods/{periodId}',
   'post /api/v1/periods/{periodId}/close',

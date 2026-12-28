@@ -19,6 +19,7 @@ import { SessionAuthGuard } from '../identity/session-auth.guard';
 import {
   CreateApplicationRevisionDto,
   ListPaymentApplicationsQueryDto,
+  PaymentApplicationOwnerDecisionDto,
   UpdateApplicationDraftDto,
 } from './dto/payment-applications.dto';
 import { PaymentApplicationsService } from './payment-applications.service';
@@ -115,6 +116,19 @@ export class PaymentApplicationsController {
     @Body() dto: CreateApplicationRevisionDto,
   ): Promise<PaymentApplicationView> {
     return this.applications.createRevision(auth, applicationId, dto);
+  }
+
+  @Post('payment-applications/:applicationId/owner-decision')
+  @Idempotent()
+  @HttpCode(200)
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles('OWNER_REVIEWER')
+  ownerDecision(
+    @CurrentAuth() auth: AuthContext,
+    @Param('applicationId') applicationId: string,
+    @Body() dto: PaymentApplicationOwnerDecisionDto,
+  ): Promise<PaymentApplicationView> {
+    return this.applications.ownerDecision(auth, applicationId, dto);
   }
 
   @Post('payment-applications/:applicationId/cancel')
