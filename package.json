@@ -1,0 +1,34 @@
+{
+  "name": "situpay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Situpay \u2014 construction progress billing & financial operations",
+  "packageManager": "pnpm@10.14.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @situpay/api --filter @situpay/web dev",
+    "build": "pnpm --filter @situpay/api build && pnpm --filter @situpay/web build",
+    "typecheck": "pnpm --filter @situpay/api typecheck && pnpm --filter @situpay/web typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:unit": "pnpm --filter @situpay/api test:unit && pnpm --filter @situpay/web test",
+    "test:web": "pnpm --filter @situpay/web test",
+    "test:integration": "pnpm --filter @situpay/api test:integration",
+    "test:e2e": "pnpm --filter @situpay/api test:e2e",
+    "openapi:lint": "node scripts/openapi-lint.mjs"
+  },
+  "devDependencies": {
+    "@apidevtools/swagger-parser": "13.1.1",
+    "dotenv-cli": "11.1.0",
+    "eslint": "9.39.5",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.77.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "effect": "3.22.1",
+      "deepmerge-ts": "8.0.2"
+    }
+  }
+}

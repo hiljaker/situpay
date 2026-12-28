@@ -1,0 +1,78 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import SwaggerParser from '@apidevtools/swagger-parser';
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const specPath = path.join(rootDir, 'api', 'openapi.yaml');
+
+const requiredOperations = [
+  'get /healthz',
+  'post /api/v1/auth/register-contractor',
+  'post /api/v1/auth/login',
+  'post /api/v1/auth/logout',
+  'get /api/v1/auth/me',
+  'post /api/v1/auth/switch-org',
+  'patch /api/v1/auth/profile',
+  'post /api/v1/auth/change-password',
+  'get /api/v1/organizations/current',
+  'patch /api/v1/organizations/current',
+  'get /api/v1/organizations/current/members',
+  'patch /api/v1/members/{membershipId}/roles',
+  'delete /api/v1/members/{membershipId}',
+  'get /api/v1/invitations',
+  'post /api/v1/invitations',
+  'delete /api/v1/invitations/{invitationId}',
+  'get /api/v1/invitations/{token}/preview',
+  'post /api/v1/invitations/accept',
+];
+
+const httpMethods = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
+
+function fail(message) {
+  console.error(`openapi-lint: ${message}`);
+  process.exit(1);
+}
+
+let api;
+try {
+  api = await SwaggerParser.validate(specPath);
+} catch (error) {
+  fail(`SwaggerParser.validate gagal: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+if (!api.paths || typeof api.paths !== 'object') {
+  fail('Spesifikasi tidak memiliki paths');
+}
+
+const documented = new Set();
+for (const [route, methods] of Object.entries(api.paths)) {
+  for (const method of Object.keys(methods ?? {})) {
+    if (httpMethods.has(method)) {
+      documented.add(`${method} ${route}`);
+    }
+  }
+}
+
+const missing = requiredOperations.filter((operation) => !documented.has(operation));
+if (missing.length > 0) {
+  fail(`Operasi wajib belum terdokumentasi: ${missing.join(', ')}`);
+}
+
+const missingOperationIds = [];
+for (const [route, methods] of Object.entries(api.paths)) {
+  for (const [method, operation] of Object.entries(methods ?? {})) {
+    if (
+      httpMethods.has(method) &&
+      (!operation || typeof operation !== 'object' || !operation.operationId)
+    ) {
+      missingOperationIds.push(`${method} ${route}`);
+    }
+  }
+}
+if (missingOperationIds.length > 0) {
+  fail(`Operasi tanpa operationId: ${missingOperationIds.join(', ')}`);
+}
+
+console.log(
+  `openapi-lint: OK — ${documented.size} operasi terdokumentasi, ${requiredOperations.length} operasi wajib lengkap.`,
+);

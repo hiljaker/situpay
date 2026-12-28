@@ -1,0 +1,31 @@
+name: situpay
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-situpay}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-situpay}
+      POSTGRES_DB: ${POSTGRES_DB:-situpay}
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - situpay-postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  s3mock:
+    image: adobe/s3mock:5.2.3
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: ${S3_BUCKET:-situpay-documents}
+    ports:
+      - '${S3_HOST_PORT:-9000}:9090'
+    restart: unless-stopped
+
+volumes:
+  situpay-postgres-data:

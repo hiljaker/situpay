@@ -1,0 +1,37 @@
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { PrismaService } from '../src/platform/prisma/prisma.service';
+
+export const WEB_HEADERS = {
+  Origin: 'http://localhost:3000',
+  'X-Requested-With': 'situpay-web',
+} as const;
+
+export async function createTestApp(): Promise<{
+  app: NestExpressApplication;
+  prisma: PrismaService;
+}> {
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const app = moduleRef.createNestApplication<NestExpressApplication>();
+  configureApp(app);
+  await app.init();
+  const prisma = app.get(PrismaService);
+  return { app, prisma };
+}
+
+export async function resetDatabase(prisma: PrismaService): Promise<void> {
+  await prisma.$executeRawUnsafe(
+    'TRUNCATE audit_events, project_owner_access, invitations, projects, memberships, sessions, users, organizations RESTART IDENTITY CASCADE',
+  );
+}
+
+export function extractSessionCookie(setCookie: string | string[] | undefined): string {
+  const cookies = Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : [];
+  const session = cookies.find((cookie) => cookie.startsWith('situpay_session='));
+  if (!session) {
+    throw new Error(`situpay_session cookie not found in: ${JSON.stringify(setCookie)}`);
+  }
+  return session.split(';')[0] ?? '';
+}

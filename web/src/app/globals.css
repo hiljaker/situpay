@@ -1,0 +1,55 @@
+:root {
+  --canvas: #f3efe4;
+  --surface: #fffdf8;
+  --ink: #17181a;
+  --ink-muted: #5f5d56;
+  --hairline: #d8d2c2;
+  --oxide: #b23a2a;
+  --oxide-soft: #f4ddd6;
+  --amber: #c98a12;
+  --amber-soft: #f6eacb;
+  --moss: #2f6b4f;
+  --moss-soft: #ddebe2;
+  --slate: #3c4a57;
+  --slate-soft: #e2e8ed;
+  --font-ui: 'Space Grotesk Variable', 'Space Grotesk', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+}
+
+::selection {
+  background: var(--amber-soft);
+}
+
+:focus-visible {
+  outline: 2px solid var(--oxide);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
