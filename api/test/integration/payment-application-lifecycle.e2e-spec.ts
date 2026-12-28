@@ -203,6 +203,8 @@ describe('Payment application lifecycle: submit, revisions & cancel (e2e)', () =
       qs,
       pm,
       fin,
+      projectId: project.body.id as string,
+      ownerOrgId: ownerOrg.id,
       contractId,
       contractNumber,
       periodId,
@@ -675,5 +677,192 @@ describe('Payment application lifecycle: submit, revisions & cancel (e2e)', () =
     const other = await registerAdmin('CancelLain');
     const otherQs = await loginAs(other.orgId, ['QS_ENGINEER']);
     expect((await cancel(otherQs.cookie, fourth.id)).status).toBe(404);
+  });
+
+  it('exposes revisions and restricts owner access to submitted applications only', async () => {
+    const ctx = await setup();
+    const createOwnerUser = async (
+      role: 'OWNER_REVIEWER' | 'OWNER_VIEWER',
+      withAccess: boolean,
+    ) => {
+      const email = `${role.toLowerCase()}-${suffix()}@situpay.test`;
+      const user = await prisma.user.create({
+        data: { email, name: role, passwordHash: await passwords.hash('OwnerDemo123!') },
+      });
+      await prisma.membership.create({
+        data: { userId: user.id, organizationId: ctx.ownerOrgId, roles: { create: [{ role }] } },
+      });
+      if (withAccess) {
+        await prisma.projectOwnerAccess.create({
+          data: { projectId: ctx.projectId, userId: user.id },
+        });
+      }
+      const login = await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set(WEB_HEADERS)
+        .send({ email, password: 'OwnerDemo123!' });
+      expect(login.status).toBe(200);
+      return { cookie: extractSessionCookie(login.headers['set-cookie']), userId: user.id };
+    };
+    const ownerReviewer = await createOwnerUser('OWNER_REVIEWER', true);
+    const ownerViewer = await createOwnerUser('OWNER_VIEWER', true);
+    const ownerNoAccess = await createOwnerUser('OWNER_REVIEWER', false);
+
+    const draft = await createDraft(ctx.qs.cookie, ctx.periodId);
+    for (const response of [
+      await request(app.getHttpServer())
+        .get(`/api/v1/payment-applications/${draft.id}`)
+        .set('Cookie', ownerReviewer.cookie),
+      await request(app.getHttpServer())
+        .get(`/api/v1/payment-applications/${draft.id}/revisions`)
+        .set('Cookie', ownerReviewer.cookie),
+    ]) {
+      expect(response.status).toBe(404);
+    }
+    const ownerDraftList = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/payment-applications`)
+      .set('Cookie', ownerReviewer.cookie);
+    expect(ownerDraftList.status).toBe(200);
+    expect(ownerDraftList.body).toEqual([]);
+    const ownerDraftFilter = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/payment-applications?status=DRAFT`)
+      .set('Cookie', ownerReviewer.cookie);
+    expect(ownerDraftFilter.status).toBe(200);
+    expect(ownerDraftFilter.body).toEqual([]);
+
+    const submitted = await submit(ctx.qs.cookie, draft.id);
+    expect(submitted.status).toBe(201);
+    const requestId = submitted.body.id as string;
+    const ownerInternal = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${draft.id}`)
+      .set('Cookie', ownerReviewer.cookie);
+    expect(ownerInternal.status).toBe(404);
+
+    const step1 = await request(app.getHttpServer())
+      .post(`/api/v1/approvals/${requestId}/steps/1/decision`)
+      .set(WEB_HEADERS)
+      .set('Cookie', ctx.pm.cookie)
+      .set('Idempotency-Key', `idem-step1-${randomUUID()}`)
+      .send({ decision: 'APPROVE' });
+    expect(step1.status).toBe(200);
+    const step2 = await request(app.getHttpServer())
+      .post(`/api/v1/approvals/${requestId}/steps/2/decision`)
+      .set(WEB_HEADERS)
+      .set('Cookie', ctx.fin.cookie)
+      .set('Idempotency-Key', `idem-step2-${randomUUID()}`)
+      .send({ decision: 'APPROVE' });
+    expect(step2.status).toBe(200);
+
+    const ownerDetail = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${draft.id}`)
+      .set('Cookie', ownerReviewer.cookie);
+    expect(ownerDetail.status).toBe(200);
+    expect(ownerDetail.body).toMatchObject({
+      id: draft.id,
+      status: 'OWNER_REVIEW',
+      latestDecision: null,
+    });
+    const ownerViewerDetail = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${draft.id}`)
+      .set('Cookie', ownerViewer.cookie);
+    expect(ownerViewerDetail.status).toBe(200);
+    const ownerList = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/payment-applications`)
+      .set('Cookie', ownerViewer.cookie);
+    expect(ownerList.status).toBe(200);
+    expect(ownerList.body).toHaveLength(1);
+    const ownerRevisions = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${draft.id}/revisions`)
+      .set('Cookie', ownerViewer.cookie);
+    expect(ownerRevisions.status).toBe(200);
+    expect(ownerRevisions.body).toHaveLength(1);
+    expect(ownerRevisions.body[0].lines).toHaveLength(2);
+
+    const noAccessDetail = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${draft.id}`)
+      .set('Cookie', ownerNoAccess.cookie);
+    expect(noAccessDetail.status).toBe(404);
+    const noAccessList = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/payment-applications`)
+      .set('Cookie', ownerNoAccess.cookie);
+    expect(noAccessList.status).toBe(404);
+
+    // Internal request changes on a fresh draft are not owner-visible, but the comment is surfaced to the contractor.
+    const secondCtx = await setup();
+    const secondDraft = await createDraft(secondCtx.qs.cookie, secondCtx.periodId);
+    const secondSubmitted = await submit(secondCtx.qs.cookie, secondDraft.id);
+    expect(secondSubmitted.status).toBe(201);
+    const changes = await request(app.getHttpServer())
+      .post(`/api/v1/approvals/${secondSubmitted.body.id as string}/steps/1/decision`)
+      .set(WEB_HEADERS)
+      .set('Cookie', secondCtx.pm.cookie)
+      .set('Idempotency-Key', `idem-step1-${randomUUID()}`)
+      .send({ decision: 'REQUEST_CHANGES', comment: 'Perbaiki volume item 1.1' });
+    expect(changes.status).toBe(200);
+    const contractorDetail = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${secondDraft.id}`)
+      .set('Cookie', secondCtx.qs.cookie);
+    expect(contractorDetail.status).toBe(200);
+    expect(contractorDetail.body).toMatchObject({
+      status: 'CHANGES_REQUESTED',
+      latestDecision: {
+        status: 'CHANGES_REQUESTED',
+        comment: 'Perbaiki volume item 1.1',
+      },
+    });
+    expect(contractorDetail.body.latestDecision.decidedAt).not.toBeNull();
+
+    const secondOwner = await prisma.user.create({
+      data: {
+        email: `owner2-${suffix()}@situpay.test`,
+        name: 'Owner 2',
+        passwordHash: await passwords.hash('OwnerDemo123!'),
+      },
+    });
+    await prisma.membership.create({
+      data: {
+        userId: secondOwner.id,
+        organizationId: secondCtx.ownerOrgId,
+        roles: { create: [{ role: 'OWNER_REVIEWER' }] },
+      },
+    });
+    await prisma.projectOwnerAccess.create({
+      data: { projectId: secondCtx.projectId, userId: secondOwner.id },
+    });
+    const owner2Login = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .set(WEB_HEADERS)
+      .send({ email: secondOwner.email, password: 'OwnerDemo123!' });
+    const owner2Cookie = extractSessionCookie(owner2Login.headers['set-cookie']);
+    const hiddenChanges = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${secondDraft.id}`)
+      .set('Cookie', owner2Cookie);
+    expect(hiddenChanges.status).toBe(404);
+
+    const revisions = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${secondDraft.id}/revisions`)
+      .set('Cookie', secondCtx.fin.cookie);
+    expect(revisions.status).toBe(200);
+    expect(revisions.body).toHaveLength(1);
+    expect(revisions.body[0]).toMatchObject({
+      revisionNo: 1,
+      changeReason: null,
+    });
+
+    // New revision via CHANGES_REQUESTED shows both revisions with full lines.
+    const revised = await revise(secondCtx.qs.cookie, secondDraft.id, {
+      reason: 'Perbaiki volume item 1.1',
+    });
+    expect(revised.status).toBe(201);
+    const allRevisions = await request(app.getHttpServer())
+      .get(`/api/v1/payment-applications/${secondDraft.id}/revisions`)
+      .set('Cookie', secondCtx.qs.cookie);
+    expect(allRevisions.status).toBe(200);
+    expect(allRevisions.body).toHaveLength(2);
+    expect(allRevisions.body[1]).toMatchObject({
+      revisionNo: 2,
+      changeReason: 'Perbaiki volume item 1.1',
+    });
+    expect(allRevisions.body[1].lines).toHaveLength(2);
   });
 });

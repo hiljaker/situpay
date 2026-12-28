@@ -24,6 +24,7 @@ import {
 import { PaymentApplicationsService } from './payment-applications.service';
 import type {
   ApplicationPreviewView,
+  ApplicationRevisionView,
   PaymentApplicationView,
 } from './payment-applications.service';
 
@@ -33,6 +34,8 @@ const APPLICATION_READ_ROLES = [
   'QS_ENGINEER',
   'PROJECT_MANAGER',
   'FINANCE_AR',
+  'OWNER_REVIEWER',
+  'OWNER_VIEWER',
 ] as const;
 
 @Controller()
@@ -68,6 +71,16 @@ export class PaymentApplicationsController {
     @Param('applicationId') applicationId: string,
   ): Promise<PaymentApplicationView> {
     return this.applications.get(auth, applicationId);
+  }
+
+  @Get('payment-applications/:applicationId/revisions')
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles(...APPLICATION_READ_ROLES)
+  listRevisions(
+    @CurrentAuth() auth: AuthContext,
+    @Param('applicationId') applicationId: string,
+  ): Promise<ApplicationRevisionView[]> {
+    return this.applications.listRevisions(auth, applicationId);
   }
 
   @Put('payment-applications/:applicationId/draft')

@@ -104,6 +104,11 @@ export interface PaymentApplicationView {
     prevCertifiedCumValue: number;
     claimedCurrentValue: number;
   };
+  latestDecision: {
+    status: string;
+    comment: string | null;
+    decidedAt: Date | null;
+  } | null;
 }
 
 export interface ApplicationPreviewView {
@@ -367,12 +372,55 @@ export class PaymentApplicationsService {
     contractId: string,
     query: ListPaymentApplicationsQueryDto,
   ): Promise<PaymentApplicationView[]> {
+    const isOwner = auth.organizationType === 'OWNER';
     const contract = await this.prisma.contract.findFirst({
-      where: { id: contractId, contractorOrgId: auth.organizationId },
+      where: isOwner
+        ? {
+            id: contractId,
+            status: { in: ['ACTIVE', 'CLOSED'] },
+            project: {
+              ownerOrgId: auth.organizationId,
+              ownerAccess: { some: { userId: auth.userId } },
+            },
+          }
+        : { id: contractId, contractorOrgId: auth.organizationId },
       select: { id: true },
     });
     if (!contract) {
       throw ApiError.notFound('Kontrak tidak ditemukan');
+    }
+    if (isOwner) {
+      const visibleStatuses: PaymentApplicationStatus[] = [
+        'OWNER_REVIEW',
+        'CHANGES_REQUESTED',
+        'CERTIFIED',
+        'REJECTED',
+        'CANCELLED',
+      ];
+      if (
+        query.status !== undefined &&
+        !visibleStatuses.includes(query.status as PaymentApplicationStatus)
+      ) {
+        return [];
+      }
+      const applications = await this.prisma.paymentApplication.findMany({
+        where: {
+          contractId: contract.id,
+          ...(query.periodId !== undefined ? { periodId: query.periodId } : {}),
+          status: query.status
+            ? (query.status as PaymentApplicationStatus)
+            : { in: visibleStatuses },
+        },
+        orderBy: { createdAt: 'asc' },
+        include: APPLICATION_INCLUDE,
+      });
+      const approvedIds = new Set(await this.internalApprovedApplicationIds(applications));
+      return applications
+        .filter(
+          (application) =>
+            application.status !== 'CHANGES_REQUESTED' || approvedIds.has(application.id),
+        )
+        .map((application) => this.toView(application));
     }
     const applications = await this.prisma.paymentApplication.findMany({
       where: {
@@ -387,8 +435,29 @@ export class PaymentApplicationsService {
   }
 
   async get(auth: AuthContext, applicationId: string): Promise<PaymentApplicationView> {
+    if (auth.organizationType === 'OWNER') {
+      const application = await this.findOwnerVisible(auth, applicationId);
+      return this.viewById(application.id);
+    }
     const application = await this.findForContractor(auth, applicationId);
-    return this.toView(application);
+    return this.viewById(application.id);
+  }
+
+  async listRevisions(
+    auth: AuthContext,
+    applicationId: string,
+  ): Promise<ApplicationRevisionView[]> {
+    let application: ApplicationWithDetails;
+    if (auth.organizationType === 'OWNER') {
+      const visible = await this.findOwnerVisible(auth, applicationId);
+      application = await this.prisma.paymentApplication.findUniqueOrThrow({
+        where: { id: visible.id },
+        include: APPLICATION_INCLUDE,
+      });
+    } else {
+      application = await this.findForContractor(auth, applicationId);
+    }
+    return application.revisions.map((revision) => this.toRevisionView(revision));
   }
 
   async updateDraft(
@@ -1311,6 +1380,93 @@ export class PaymentApplicationsService {
     return flags;
   }
 
+  private async internalApprovedApplicationIds(applications: { id: string }[]): Promise<string[]> {
+    if (applications.length === 0) {
+      return [];
+    }
+    const requests = await this.prisma.approvalRequest.findMany({
+      where: {
+        entityType: 'PAYMENT_APPLICATION',
+        entityId: { in: applications.map((application) => application.id) },
+        status: 'APPROVED',
+      },
+      select: { entityId: true },
+    });
+    return [...new Set(requests.map((request) => request.entityId))];
+  }
+
+  private async findOwnerVisible(
+    auth: AuthContext,
+    applicationId: string,
+  ): Promise<{ id: string }> {
+    const application = await this.prisma.paymentApplication.findFirst({
+      where: {
+        id: applicationId,
+        contract: {
+          status: { in: ['ACTIVE', 'CLOSED'] },
+          project: {
+            ownerOrgId: auth.organizationId,
+            ownerAccess: { some: { userId: auth.userId } },
+          },
+        },
+      },
+      select: { id: true, status: true },
+    });
+    if (!application) {
+      throw ApiError.notFound('Pengajuan pembayaran tidak ditemukan');
+    }
+    const visibleStatuses: PaymentApplicationStatus[] = [
+      'OWNER_REVIEW',
+      'CERTIFIED',
+      'REJECTED',
+      'CANCELLED',
+    ];
+    if (visibleStatuses.includes(application.status)) {
+      return { id: application.id };
+    }
+    if (application.status === 'CHANGES_REQUESTED') {
+      const approved = await this.prisma.approvalRequest.findFirst({
+        where: {
+          entityType: 'PAYMENT_APPLICATION',
+          entityId: application.id,
+          status: 'APPROVED',
+        },
+        select: { id: true },
+      });
+      if (approved) {
+        return { id: application.id };
+      }
+    }
+    throw ApiError.notFound('Pengajuan pembayaran tidak ditemukan');
+  }
+
+  private async latestDecision(applicationId: string): Promise<{
+    status: string;
+    comment: string | null;
+    decidedAt: Date | null;
+  } | null> {
+    const request = await this.prisma.approvalRequest.findFirst({
+      where: {
+        entityType: 'PAYMENT_APPLICATION',
+        entityId: applicationId,
+        status: { in: ['CHANGES_REQUESTED', 'REJECTED'] },
+      },
+      orderBy: { createdAt: 'desc' },
+      include: { steps: { orderBy: { stepNo: 'asc' } } },
+    });
+    if (!request) {
+      return null;
+    }
+    const stepWithComment = [...request.steps]
+      .reverse()
+      .find((step) => step.comment !== null && step.comment.length > 0);
+    return {
+      status: request.status,
+      comment: stepWithComment?.comment ?? null,
+      decidedAt: stepWithComment?.decidedAt ?? request.closedAt,
+    };
+  }
+
   private async findForContractor(
     auth: AuthContext,
     applicationId: string,
@@ -1330,7 +1486,9 @@ export class PaymentApplicationsService {
       where: { id: applicationId },
       include: APPLICATION_INCLUDE,
     });
-    return this.toView(application);
+    const view = this.toView(application);
+    view.latestDecision = await this.latestDecision(applicationId);
+    return view;
   }
 
   private currentRevision(application: ApplicationWithDetails): RevisionWithDetails | null {
@@ -1363,46 +1521,50 @@ export class PaymentApplicationsService {
     };
   }
 
+  private toRevisionView(revision: RevisionWithDetails): ApplicationRevisionView {
+    return {
+      id: revision.id,
+      revisionNo: revision.revisionNo,
+      contractVersionId: revision.contractVersionId,
+      contractVersionNo: revision.contractVersion.versionNo,
+      measurementId: revision.measurementId,
+      measurementRevisionNo: revision.measurement.revisionNo,
+      changeReason: revision.changeReason,
+      staleFlags: revision.staleFlags,
+      isStale: revision.staleFlags.length > 0,
+      createdAt: revision.createdAt,
+      lines: [...revision.lines]
+        .sort((a, b) => {
+          const orderDiff = a.sortOrder - b.sortOrder;
+          return orderDiff !== 0 ? orderDiff : a.sovItem.code.localeCompare(b.sovItem.code);
+        })
+        .map((line) => ({
+          id: line.id,
+          sovItemId: line.sovItemId,
+          code: line.sovItem.code,
+          description: line.sovItem.description,
+          category: line.sovItem.category,
+          measurementMode: line.sovItem.measurementMode,
+          unit: line.sovItem.unit,
+          quantity: line.sovItem.quantity?.toString() ?? null,
+          unitRate: line.sovItem.unitRate?.toString() ?? null,
+          itemAmount: toMoney(line.sovItem.amount),
+          claimedCumQty: line.claimedCumQty?.toString() ?? null,
+          claimedCumBp: line.claimedCumBp,
+          claimedCumValue: toMoney(line.claimedCumValue),
+          prevCertifiedCumQty: line.prevCertifiedCumQty?.toString() ?? null,
+          prevCertifiedCumBp: line.prevCertifiedCumBp,
+          prevCertifiedCumValue: toMoney(line.prevCertifiedCumValue),
+          sortOrder: line.sortOrder,
+        })),
+      adjustments: revision.adjustments.map((adjustment) => this.toAdjustmentView(adjustment)),
+    };
+  }
+
   private toView(application: ApplicationWithDetails): PaymentApplicationView {
     const revision = this.currentRevision(application);
     const revisionView: ApplicationRevisionView | null = revision
-      ? {
-          id: revision.id,
-          revisionNo: revision.revisionNo,
-          contractVersionId: revision.contractVersionId,
-          contractVersionNo: revision.contractVersion.versionNo,
-          measurementId: revision.measurementId,
-          measurementRevisionNo: revision.measurement.revisionNo,
-          changeReason: revision.changeReason,
-          staleFlags: revision.staleFlags,
-          isStale: revision.staleFlags.length > 0,
-          createdAt: revision.createdAt,
-          lines: [...revision.lines]
-            .sort((a, b) => {
-              const orderDiff = a.sortOrder - b.sortOrder;
-              return orderDiff !== 0 ? orderDiff : a.sovItem.code.localeCompare(b.sovItem.code);
-            })
-            .map((line) => ({
-              id: line.id,
-              sovItemId: line.sovItemId,
-              code: line.sovItem.code,
-              description: line.sovItem.description,
-              category: line.sovItem.category,
-              measurementMode: line.sovItem.measurementMode,
-              unit: line.sovItem.unit,
-              quantity: line.sovItem.quantity?.toString() ?? null,
-              unitRate: line.sovItem.unitRate?.toString() ?? null,
-              itemAmount: toMoney(line.sovItem.amount),
-              claimedCumQty: line.claimedCumQty?.toString() ?? null,
-              claimedCumBp: line.claimedCumBp,
-              claimedCumValue: toMoney(line.claimedCumValue),
-              prevCertifiedCumQty: line.prevCertifiedCumQty?.toString() ?? null,
-              prevCertifiedCumBp: line.prevCertifiedCumBp,
-              prevCertifiedCumValue: toMoney(line.prevCertifiedCumValue),
-              sortOrder: line.sortOrder,
-            })),
-          adjustments: revision.adjustments.map((adjustment) => this.toAdjustmentView(adjustment)),
-        }
+      ? this.toRevisionView(revision)
       : null;
     const claimedCumValue = (revisionView?.lines ?? []).reduce(
       (sum, line) => sum + line.claimedCumValue,
@@ -1444,6 +1606,7 @@ export class PaymentApplicationsService {
         prevCertifiedCumValue,
         claimedCurrentValue: claimedCumValue - prevCertifiedCumValue,
       },
+      latestDecision: null,
     };
   }
 }

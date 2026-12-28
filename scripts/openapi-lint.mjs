@@ -46,6 +46,7 @@ const requiredOperations = [
   'post /api/v1/periods/{periodId}/payment-applications',
   'get /api/v1/contracts/{contractId}/payment-applications',
   'get /api/v1/payment-applications/{applicationId}',
+  'get /api/v1/payment-applications/{applicationId}/revisions',
   'put /api/v1/payment-applications/{applicationId}/draft',
   'get /api/v1/payment-applications/{applicationId}/preview',
   'post /api/v1/payment-applications/{applicationId}/submit',

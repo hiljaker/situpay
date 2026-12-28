@@ -8,6 +8,7 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -74,14 +75,18 @@ interface PaymentApplication {
   periodLabel: string;
   number: string;
   status: string;
+  currentRevisionId: string | null;
   currentRevisionNo: number;
+  createdAt: string;
   updatedAt: string;
+  submittedAt: string | null;
   currentRevision: {
     id: string;
     revisionNo: number;
     contractVersionNo: number;
     measurementId: string;
     measurementRevisionNo: number;
+    changeReason: string | null;
     staleFlags: string[];
     isStale: boolean;
     lines: ApplicationLine[];
@@ -92,6 +97,23 @@ interface PaymentApplication {
     prevCertifiedCumValue: number;
     claimedCurrentValue: number;
   };
+  latestDecision: {
+    status: string;
+    comment: string | null;
+    decidedAt: string | null;
+  } | null;
+}
+
+interface ApplicationRevisionDetail {
+  id: string;
+  revisionNo: number;
+  contractVersionNo: number;
+  measurementRevisionNo: number;
+  changeReason: string | null;
+  staleFlags: string[];
+  createdAt: string;
+  lines: ApplicationLine[];
+  adjustments: ApplicationAdjustment[];
 }
 
 interface ApplicationPreview {
@@ -259,6 +281,16 @@ export default function PaymentApplicationPage() {
     queryFn: () =>
       apiFetch<ApplicationPreview>(`/api/v1/payment-applications/${applicationId}/preview`),
     enabled: meQuery.isSuccess && canWriteRole && application !== undefined,
+    retry: false,
+  });
+
+  const revisionsQuery = useQuery({
+    queryKey: ['payment-application-revisions', applicationId],
+    queryFn: () =>
+      apiFetch<ApplicationRevisionDetail[]>(
+        `/api/v1/payment-applications/${applicationId}/revisions`,
+      ),
+    enabled: meQuery.isSuccess && applicationId.length > 0,
     retry: false,
   });
 
@@ -530,6 +562,14 @@ export default function PaymentApplicationPage() {
         <Button component={Link} href={`/contracts/${contractId}`} variant="outlined" size="small">
           Kontrak & versi
         </Button>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/payment-applications`}
+          variant="outlined"
+          size="small"
+        >
+          Daftar pengajuan
+        </Button>
       </Stack>
 
       <Stack spacing={2}>
@@ -551,8 +591,10 @@ export default function PaymentApplicationPage() {
         ) : null}
         {application.status === 'CHANGES_REQUESTED' ? (
           <Alert severity="warning">
-            Pengajuan diminta perubahan. Perbarui draft bila perlu, lalu buat revisi baru (alasan
-            wajib) untuk mengajukan ulang.
+            Pengajuan diminta perubahan
+            {application.latestDecision?.comment ? `: "${application.latestDecision.comment}"` : ''}
+            . Perbarui draft bila perlu, lalu buat revisi baru (alasan wajib) untuk mengajukan
+            ulang.
           </Alert>
         ) : null}
         {application.status === 'CERTIFIED' ? (
@@ -560,7 +602,9 @@ export default function PaymentApplicationPage() {
         ) : null}
         {application.status === 'REJECTED' ? (
           <Alert severity="error">
-            Pengajuan ditolak. Anda dapat membuat pengajuan baru untuk periode yang sama.
+            Pengajuan ditolak
+            {application.latestDecision?.comment ? `: "${application.latestDecision.comment}"` : ''}
+            . Anda dapat membuat pengajuan baru untuk periode yang sama.
           </Alert>
         ) : null}
         {application.status === 'CANCELLED' ? (
@@ -990,6 +1034,201 @@ export default function PaymentApplicationPage() {
                 {formatRupiah(preview.retentionCapAmount)} (sisa{' '}
                 {formatRupiah(preview.remainingRetentionCap)}).
               </Typography>
+            </Stack>
+          ) : null}
+        </Paper>
+
+        <Paper sx={{ p: 2.5 }}>
+          <Typography variant="h3" component="h2" sx={{ mb: 1.5 }}>
+            Timeline status
+          </Typography>
+          <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', mb: 1 }}>
+            {(
+              [
+                ['DRAFT', 'Draft'],
+                ['INTERNAL_REVIEW', 'Review internal'],
+                ['OWNER_REVIEW', 'Review owner'],
+                ['CERTIFIED', 'Certified'],
+              ] as const
+            ).map(([status, label]) => (
+              <Chip
+                key={status}
+                size="small"
+                label={label}
+                color={application.status === status ? 'primary' : 'default'}
+                variant={
+                  application.status === status ||
+                  ['CHANGES_REQUESTED', 'REJECTED', 'CANCELLED'].includes(application.status)
+                    ? 'filled'
+                    : 'outlined'
+                }
+              />
+            ))}
+            {['CHANGES_REQUESTED', 'REJECTED', 'CANCELLED'].includes(application.status) ? (
+              <Chip
+                size="small"
+                color={application.status === 'REJECTED' ? 'error' : 'warning'}
+                label={
+                  application.status === 'CHANGES_REQUESTED'
+                    ? 'Diminta perubahan'
+                    : application.status === 'REJECTED'
+                      ? 'Ditolak'
+                      : 'Dibatalkan'
+                }
+              />
+            ) : null}
+          </Stack>
+          <Typography variant="body2" color="text.secondary">
+            Draft dibuat {new Date(application.createdAt).toLocaleString('id-ID')}
+            {application.submittedAt
+              ? ` · disubmit ${new Date(application.submittedAt).toLocaleString('id-ID')}`
+              : ''}
+            {revision.changeReason ? ` · alasan revisi terakhir: "${revision.changeReason}"` : ''}
+          </Typography>
+        </Paper>
+
+        <Paper sx={{ p: 2.5 }}>
+          <Typography variant="h3" component="h2" sx={{ mb: 1.5 }}>
+            Riwayat & perbandingan revisi
+          </Typography>
+          {revisionsQuery.isError ? (
+            <Alert severity="error" sx={{ mb: 1.5 }}>
+              {revisionsQuery.error instanceof ApiClientError
+                ? revisionsQuery.error.message
+                : 'Riwayat revisi tidak dapat dimuat.'}
+            </Alert>
+          ) : null}
+          {revisionsQuery.isLoading ? (
+            <Typography color="text.secondary">Memuat riwayat revisi…</Typography>
+          ) : null}
+          {revisionsQuery.data && revisionsQuery.data.length > 0 ? (
+            <Stack spacing={2}>
+              <TableContainer>
+                <Table size="small" aria-label="Riwayat revisi pengajuan">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell align="right">Revisi</TableCell>
+                      <TableCell>Dibuat</TableCell>
+                      <TableCell>Alasan perubahan</TableCell>
+                      <TableCell>Stale flags</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {revisionsQuery.data.map((entry) => (
+                      <TableRow key={entry.id}>
+                        <TableCell align="right">
+                          {entry.revisionNo}
+                          {entry.id === application.currentRevisionId ? ' (aktif)' : ''}
+                        </TableCell>
+                        <TableCell>{new Date(entry.createdAt).toLocaleString('id-ID')}</TableCell>
+                        <TableCell>{entry.changeReason ?? '—'}</TableCell>
+                        <TableCell>{entry.staleFlags.join(', ') || '—'}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+
+              {revisionsQuery.data.length >= 2
+                ? (() => {
+                    const revisions = revisionsQuery.data;
+                    const previous = revisions[revisions.length - 2];
+                    const latest = revisions[revisions.length - 1];
+                    if (!previous || !latest) {
+                      return null;
+                    }
+                    const previousLines = new Map(
+                      previous.lines.map((line) => [line.sovItemId, line] as const),
+                    );
+                    const latestLines = new Map(
+                      latest.lines.map((line) => [line.sovItemId, line] as const),
+                    );
+                    const itemIds = [...new Set([...previousLines.keys(), ...latestLines.keys()])];
+                    const previousAdj = previous.adjustments.reduce(
+                      (sum, adjustment) => sum + adjustment.amount,
+                      0,
+                    );
+                    const latestAdj = latest.adjustments.reduce(
+                      (sum, adjustment) => sum + adjustment.amount,
+                      0,
+                    );
+                    return (
+                      <Box>
+                        <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                          Perbandingan revisi {previous.revisionNo} → revisi {latest.revisionNo}
+                        </Typography>
+                        <TableContainer>
+                          <Table size="small" aria-label="Perbandingan revisi pengajuan">
+                            <TableHead>
+                              <TableRow>
+                                <TableCell>Kode</TableCell>
+                                <TableCell>Uraian</TableCell>
+                                <TableCell align="right">Klaim rev {previous.revisionNo}</TableCell>
+                                <TableCell align="right">Klaim rev {latest.revisionNo}</TableCell>
+                                <TableCell align="right">Delta nilai</TableCell>
+                              </TableRow>
+                            </TableHead>
+                            <TableBody>
+                              {itemIds.map((sovItemId) => {
+                                const before = previousLines.get(sovItemId);
+                                const after = latestLines.get(sovItemId);
+                                const beforeValue = before?.claimedCumValue ?? 0;
+                                const afterValue = after?.claimedCumValue ?? 0;
+                                const line = after ?? before;
+                                return (
+                                  <TableRow key={sovItemId}>
+                                    <TableCell sx={{ fontFamily: 'var(--font-mono)' }}>
+                                      {line?.code ?? sovItemId}
+                                    </TableCell>
+                                    <TableCell>{line?.description ?? '—'}</TableCell>
+                                    <TableCell
+                                      align="right"
+                                      sx={{ fontFamily: 'var(--font-mono)' }}
+                                    >
+                                      {before
+                                        ? before.measurementMode === 'QUANTITY'
+                                          ? `${formatNumber(
+                                              Number(before.claimedCumQty ?? '0'),
+                                            )} · ${formatRupiah(before.claimedCumValue)}`
+                                          : `${formatBasisPoints(
+                                              before.claimedCumBp ?? 0,
+                                            )} · ${formatRupiah(before.claimedCumValue)}`
+                                        : '—'}
+                                    </TableCell>
+                                    <TableCell
+                                      align="right"
+                                      sx={{ fontFamily: 'var(--font-mono)' }}
+                                    >
+                                      {after
+                                        ? after.measurementMode === 'QUANTITY'
+                                          ? `${formatNumber(
+                                              Number(after.claimedCumQty ?? '0'),
+                                            )} · ${formatRupiah(after.claimedCumValue)}`
+                                          : `${formatBasisPoints(
+                                              after.claimedCumBp ?? 0,
+                                            )} · ${formatRupiah(after.claimedCumValue)}`
+                                        : '—'}
+                                    </TableCell>
+                                    <TableCell
+                                      align="right"
+                                      sx={{ fontFamily: 'var(--font-mono)' }}
+                                    >
+                                      {formatRupiah(afterValue - beforeValue)}
+                                    </TableCell>
+                                  </TableRow>
+                                );
+                              })}
+                            </TableBody>
+                          </Table>
+                        </TableContainer>
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                          Total adjustment: revisi {previous.revisionNo} {formatRupiah(previousAdj)}{' '}
+                          → revisi {latest.revisionNo} {formatRupiah(latestAdj)}.
+                        </Typography>
+                      </Box>
+                    );
+                  })()
+                : null}
             </Stack>
           ) : null}
         </Paper>
