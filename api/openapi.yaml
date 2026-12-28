@@ -1120,6 +1120,34 @@ paths:
                   $ref: '#/components/schemas/MeasurementView'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/measurements/{measurementId}/confirm:
+    post:
+      tags: [Billing]
+      operationId: confirmMeasurement
+      parameters:
+        - $ref: '#/components/parameters/MeasurementId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Pengukuran dikonfirmasi (revisi CONFIRMED lama menjadi SUPERSEDED); draft pengajuan lama ditandai MEASUREMENT_STALE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeasurementView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: PROGRESS_BELOW_CERTIFIED, MEASUREMENT_NOTE_REQUIRED, MEASUREMENT_NOT_DRAFT, atau PERIOD_CLOSED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/measurements/{measurementId}:
     get:
       tags: [Billing]
@@ -1167,6 +1195,10 @@ paths:
                       cumPercentBp:
                         type: integer
                         description: Wajib untuk WEIGHT; 0..10000 basis poin
+                note:
+                  type: string
+                  maxLength: 2000
+                  description: Catatan revisi; wajib min. 10 karakter bila menurunkan nilai item
       responses:
         '200':
           description: Baris draft diperbarui; earned dihitung half-up per baris

@@ -410,7 +410,10 @@ export class MeasurementsService {
 
       await tx.progressMeasurement.update({
         where: { id: measurement.id },
-        data: { updatedAt: new Date() },
+        data: {
+          updatedAt: new Date(),
+          ...(dto.note !== undefined ? { note: dto.note.trim() ? dto.note.trim() : null } : {}),
+        },
       });
       const total = await tx.progressMeasurementLine.aggregate({
         where: { measurementId: measurement.id },
@@ -434,6 +437,360 @@ export class MeasurementsService {
     });
 
     return this.viewById(candidate.id);
+  }
+
+  async confirm(auth: AuthContext, measurementId: string): Promise<MeasurementView> {
+    const candidate = await this.prisma.progressMeasurement.findFirst({
+      where: { id: measurementId, contract: { contractorOrgId: auth.organizationId } },
+      select: { id: true, periodId: true },
+    });
+    if (!candidate) {
+      throw ApiError.notFound('Pengukuran tidak ditemukan');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM billing_periods WHERE id = ${candidate.periodId}::uuid FOR UPDATE
+      `;
+      await tx.$queryRaw`
+        SELECT id FROM progress_measurements WHERE id = ${candidate.id}::uuid FOR UPDATE
+      `;
+      const measurement = await tx.progressMeasurement.findUniqueOrThrow({
+        where: { id: candidate.id },
+        include: {
+          period: true,
+          lines: { include: { sovItem: true } },
+        },
+      });
+      if (measurement.period.status !== 'OPEN') {
+        throw ApiError.conflict('PERIOD_CLOSED', 'Periode sudah ditutup');
+      }
+      if (measurement.status !== 'DRAFT') {
+        throw ApiError.conflict(
+          'MEASUREMENT_NOT_DRAFT',
+          `Pengukuran berstatus ${measurement.status} tidak dapat dikonfirmasi`,
+        );
+      }
+      const lines = [...measurement.lines].sort((a, b) => {
+        const orderDiff = a.sortOrder - b.sortOrder;
+        return orderDiff !== 0 ? orderDiff : a.sovItem.code.localeCompare(b.sovItem.code);
+      });
+
+      // PG-06 & PG-09: capacity range and earned bound per item.
+      const valueDetails: ErrorDetail[] = [];
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index];
+        if (!line) {
+          continue;
+        }
+        const item = line.sovItem;
+        if (item.measurementMode === 'QUANTITY') {
+          if (item.quantity === null || item.unitRate === null) {
+            throw new Error('Item QUANTITY tidak memiliki quantity/unitRate');
+          }
+          if (line.cumQty === null) {
+            valueDetails.push({
+              field: `lines.${index}.cumQty`,
+              reason: 'required_for_quantity_mode',
+              code: item.code,
+            });
+            continue;
+          }
+          const cumScaled = parseScaledDecimal(line.cumQty.toString(), 4);
+          const maxScaled = parseScaledDecimal(item.quantity.toString(), 4);
+          if (cumScaled < 0n || cumScaled > maxScaled) {
+            valueDetails.push({
+              field: `lines.${index}.cumQty`,
+              reason: 'out_of_range',
+              code: item.code,
+              maxQuantity: item.quantity.toString(),
+              value: line.cumQty.toString(),
+            });
+            continue;
+          }
+        } else {
+          if (line.cumPercentBp === null) {
+            valueDetails.push({
+              field: `lines.${index}.cumPercentBp`,
+              reason: 'required_for_weight_mode',
+              code: item.code,
+            });
+            continue;
+          }
+          if (line.cumPercentBp < 0 || line.cumPercentBp > 10_000) {
+            valueDetails.push({
+              field: `lines.${index}.cumPercentBp`,
+              reason: 'out_of_range',
+              code: item.code,
+              value: line.cumPercentBp,
+            });
+            continue;
+          }
+        }
+        const exceedsPositive = item.amount >= 0n && line.earnedCumValue > item.amount;
+        const lessThanNegative = item.amount < 0n && line.earnedCumValue < item.amount;
+        if (exceedsPositive || lessThanNegative) {
+          valueDetails.push({
+            field: `lines.${index}.earnedCumValue`,
+            reason: 'exceeds_item_amount',
+            code: item.code,
+            itemAmount: item.amount.toString(),
+            earnedCumValue: line.earnedCumValue.toString(),
+          });
+        }
+      }
+      if (valueDetails.length > 0) {
+        throw ApiError.conflict(
+          'MEASUREMENT_VALUE_INVALID',
+          'Nilai pengukuran tidak memenuhi batas kapasitas item',
+          valueDetails,
+        );
+      }
+
+      // PG-07: cumulative progress must not fall below certified progress (latest PROGRESS certificate).
+      const latestCertificate = await tx.paymentCertificate.findFirst({
+        where: { contractId: measurement.contractId, kind: 'PROGRESS' },
+        orderBy: [{ issueDate: 'desc' }, { createdAt: 'desc' }],
+        include: { lines: true },
+      });
+      if (latestCertificate) {
+        const certifiedByItem = new Map(
+          latestCertificate.lines.map((line) => [line.sovItemId, line] as const),
+        );
+        const belowDetails: ErrorDetail[] = [];
+        for (let index = 0; index < lines.length; index += 1) {
+          const line = lines[index];
+          if (!line) {
+            continue;
+          }
+          const certified = certifiedByItem.get(line.sovItemId);
+          if (!certified) {
+            continue;
+          }
+          const item = line.sovItem;
+          if (item.measurementMode === 'QUANTITY') {
+            if (certified.certifiedCumQty !== null && line.cumQty !== null) {
+              const certifiedScaled = parseScaledDecimal(certified.certifiedCumQty.toString(), 4);
+              const cumScaled = parseScaledDecimal(line.cumQty.toString(), 4);
+              if (cumScaled < certifiedScaled) {
+                belowDetails.push({
+                  field: `lines.${index}.cumQty`,
+                  reason: 'below_certified',
+                  code: item.code,
+                  certifiedProgress: certified.certifiedCumQty.toString(),
+                  value: line.cumQty.toString(),
+                });
+              }
+            }
+          } else if (
+            certified.certifiedCumBp !== null &&
+            line.cumPercentBp !== null &&
+            line.cumPercentBp < certified.certifiedCumBp
+          ) {
+            belowDetails.push({
+              field: `lines.${index}.cumPercentBp`,
+              reason: 'below_certified',
+              code: item.code,
+              certifiedProgress: certified.certifiedCumBp,
+              value: line.cumPercentBp,
+            });
+          }
+        }
+        if (belowDetails.length > 0) {
+          throw ApiError.conflict(
+            'PROGRESS_BELOW_CERTIFIED',
+            'Progres kumulatif tidak boleh lebih kecil dari progres tersertifikasi',
+            belowDetails,
+          );
+        }
+      }
+
+      // PG-08: decreases relative to the previous CONFIRMED revision of this period require a note.
+      const previousConfirmed = await tx.progressMeasurement.findFirst({
+        where: {
+          periodId: measurement.periodId,
+          status: 'CONFIRMED',
+          id: { not: measurement.id },
+        },
+        orderBy: { revisionNo: 'desc' },
+        include: { lines: true },
+      });
+      const decreasedItems: {
+        sovItemId: string;
+        code: string;
+        previous: string;
+        current: string;
+      }[] = [];
+      if (previousConfirmed) {
+        const previousByItem = new Map(
+          previousConfirmed.lines.map((line) => [line.sovItemId, line] as const),
+        );
+        for (const line of lines) {
+          const previous = previousByItem.get(line.sovItemId);
+          if (!previous) {
+            continue;
+          }
+          const item = line.sovItem;
+          if (item.measurementMode === 'QUANTITY') {
+            if (previous.cumQty !== null && line.cumQty !== null) {
+              const previousScaled = parseScaledDecimal(previous.cumQty.toString(), 4);
+              const currentScaled = parseScaledDecimal(line.cumQty.toString(), 4);
+              if (currentScaled < previousScaled) {
+                decreasedItems.push({
+                  sovItemId: item.id,
+                  code: item.code,
+                  previous: previous.cumQty.toString(),
+                  current: line.cumQty.toString(),
+                });
+              }
+            }
+          } else if (
+            previous.cumPercentBp !== null &&
+            line.cumPercentBp !== null &&
+            line.cumPercentBp < previous.cumPercentBp
+          ) {
+            decreasedItems.push({
+              sovItemId: item.id,
+              code: item.code,
+              previous: String(previous.cumPercentBp),
+              current: String(line.cumPercentBp),
+            });
+          }
+        }
+      }
+      const note = measurement.note?.trim() ?? '';
+      if (decreasedItems.length > 0 && note.length < 10) {
+        throw ApiError.conflict(
+          'MEASUREMENT_NOTE_REQUIRED',
+          'Penurunan nilai pengukuran membutuhkan catatan revisi minimal 10 karakter',
+          [
+            {
+              field: 'note',
+              reason: note.length === 0 ? 'required_for_decrease' : 'too_short_for_decrease',
+              minLength: 10,
+              decreasedItems: decreasedItems.map((item) => ({
+                code: item.code,
+                previous: item.previous,
+                current: item.current,
+              })),
+            },
+          ],
+        );
+      }
+
+      const superseded = await tx.progressMeasurement.findMany({
+        where: {
+          periodId: measurement.periodId,
+          status: 'CONFIRMED',
+          id: { not: measurement.id },
+        },
+        select: { id: true },
+      });
+      if (superseded.length > 0) {
+        await tx.progressMeasurement.updateMany({
+          where: { id: { in: superseded.map((entry) => entry.id) } },
+          data: { status: 'SUPERSEDED' },
+        });
+      }
+      const now = new Date();
+      await tx.progressMeasurement.update({
+        where: { id: measurement.id },
+        data: { status: 'CONFIRMED', confirmedByUserId: auth.userId, confirmedAt: now },
+      });
+
+      const staleRevisionIds = await this.markStaleDraftApplications(
+        tx,
+        measurement.contractId,
+        measurement.periodId,
+        measurement.id,
+      );
+      const totalEarned = lines.reduce((sum, line) => sum + line.earnedCumValue, 0n);
+      await this.audit.record({
+        auth,
+        entityType: 'ProgressMeasurement',
+        entityId: measurement.id,
+        action: 'measurement.confirmed',
+        summary: `Pengukuran periode ${measurement.period.label} revisi ${measurement.revisionNo} dikonfirmasi`,
+        metadata: {
+          contractId: measurement.contractId,
+          periodId: measurement.periodId,
+          revisionNo: measurement.revisionNo,
+          totalEarned: totalEarned.toString(),
+          note: note.length > 0 ? note : null,
+          decreasedItems,
+          supersededMeasurementIds: superseded.map((entry) => entry.id),
+          staleApplicationRevisionIds: staleRevisionIds,
+        },
+        client: tx,
+      });
+      if (decreasedItems.length > 0) {
+        await this.audit.record({
+          auth,
+          entityType: 'ProgressMeasurement',
+          entityId: measurement.id,
+          action: 'measurement.decrease_noted',
+          summary: `Revisi pengukuran menurunkan nilai dengan catatan: ${note}`,
+          metadata: {
+            contractId: measurement.contractId,
+            periodId: measurement.periodId,
+            revisionNo: measurement.revisionNo,
+            note,
+            decreasedItems,
+          },
+          client: tx,
+        });
+      }
+    });
+
+    return this.viewById(candidate.id);
+  }
+
+  private async markStaleDraftApplications(
+    tx: Prisma.TransactionClient,
+    contractId: string,
+    periodId: string,
+    measurementId: string,
+  ): Promise<string[]> {
+    const applications = await tx.paymentApplication.findMany({
+      where: {
+        contractId,
+        periodId,
+        status: { in: ['DRAFT', 'CHANGES_REQUESTED'] },
+      },
+      select: { id: true, currentRevisionId: true },
+    });
+    const marked: string[] = [];
+    for (const application of applications) {
+      let revisionId = application.currentRevisionId;
+      if (!revisionId) {
+        const latest = await tx.paymentApplicationRevision.findFirst({
+          where: { applicationId: application.id },
+          orderBy: { revisionNo: 'desc' },
+          select: { id: true },
+        });
+        revisionId = latest?.id ?? null;
+      }
+      if (!revisionId) {
+        continue;
+      }
+      const revision = await tx.paymentApplicationRevision.findUnique({
+        where: { id: revisionId },
+        select: { measurementId: true, staleFlags: true },
+      });
+      if (
+        !revision ||
+        revision.measurementId === measurementId ||
+        revision.staleFlags.includes('MEASUREMENT_STALE')
+      ) {
+        continue;
+      }
+      await tx.paymentApplicationRevision.update({
+        where: { id: revisionId },
+        data: { staleFlags: { push: 'MEASUREMENT_STALE' } },
+      });
+      marked.push(revisionId);
+    }
+    return marked;
   }
 
   private async findPrefillSource(

@@ -19,7 +19,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
 import {
   earnedForQuantity,
@@ -89,6 +89,7 @@ export default function MeasurementGridPage() {
   const queryClient = useQueryClient();
 
   const [inputs, setInputs] = useState<Record<string, LineInput>>({});
+  const [note, setNote] = useState('');
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<{ message: string; details: string[] } | null>(null);
@@ -117,6 +118,7 @@ export default function MeasurementGridPage() {
     }
     setLoadedKey(key);
     setInputs(inputsFromMeasurement(measurement));
+    setNote(measurement.note ?? '');
   }, [measurement, loadedKey]);
 
   const versionNo = measurement?.contractVersionNo;
@@ -162,7 +164,7 @@ export default function MeasurementGridPage() {
       setFormError(null);
       return apiFetch<MeasurementView>(`/api/v1/measurements/${measurementId}/lines`, {
         method: 'PUT',
-        body: { lines },
+        body: { lines, note },
       });
     },
     onSuccess: async (saved) => {
@@ -186,6 +188,35 @@ export default function MeasurementGridPage() {
           error instanceof ApiClientError
             ? error.message
             : 'Draft pengukuran tidak dapat disimpan.',
+        details: describeDetails(error instanceof ApiClientError ? error.details : undefined),
+      });
+    },
+  });
+
+  const confirmMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<MeasurementView>(`/api/v1/measurements/${measurementId}/confirm`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': createIdempotencyKey('confirm-measurement') },
+        body: {},
+      }),
+    onSuccess: async (saved) => {
+      setApiError(null);
+      setFormError(null);
+      setSuccessMessage(
+        `Pengukuran revisi ${saved.revisionNo} dikonfirmasi dan menjadi acuan earned periode.`,
+      );
+      queryClient.setQueryData(['measurement', measurementId], saved);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['measurement', measurementId] }),
+        queryClient.invalidateQueries({ queryKey: ['measurements', periodId] }),
+      ]);
+    },
+    onError: (error) => {
+      setSuccessMessage(null);
+      setApiError({
+        message:
+          error instanceof ApiClientError ? error.message : 'Pengukuran tidak dapat dikonfirmasi.',
         details: describeDetails(error instanceof ApiClientError ? error.details : undefined),
       });
     },
@@ -316,7 +347,7 @@ export default function MeasurementGridPage() {
             Hanya QS Engineer atau Project Manager yang dapat mengubah draft pengukuran.
           </Alert>
         ) : null}
-        {measurement.note ? (
+        {measurement.note && !isEditable ? (
           <Alert severity="info" variant="outlined">
             Catatan: {measurement.note}
           </Alert>
@@ -416,6 +447,20 @@ export default function MeasurementGridPage() {
               </TableBody>
             </Table>
           </TableContainer>
+          <TextField
+            label="Catatan revisi"
+            value={note}
+            onChange={(event) => {
+              setNote(event.target.value);
+              setSuccessMessage(null);
+            }}
+            disabled={!isEditable}
+            multiline
+            minRows={2}
+            helperText="Wajib (min. 10 karakter) bila revisi menurunkan nilai item dibanding revisi CONFIRMED sebelumnya."
+            fullWidth
+            sx={{ mt: 2 }}
+          />
         </Paper>
 
         {formError ? <Alert severity="error">{formError}</Alert> : null}
@@ -433,16 +478,43 @@ export default function MeasurementGridPage() {
         ) : null}
         {successMessage ? <Alert severity="success">{successMessage}</Alert> : null}
 
-        {isEditable ? (
-          <Box>
-            <Button
-              variant="contained"
-              onClick={() => saveMutation.mutate()}
-              disabled={saveMutation.isPending}
-            >
-              {saveMutation.isPending ? 'Menyimpan…' : 'Simpan draft'}
-            </Button>
-          </Box>
+        {isEditable ||
+        (measurement.status === 'DRAFT' &&
+          measurement.periodStatus === 'OPEN' &&
+          roles.includes('PROJECT_MANAGER')) ? (
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            {isEditable ? (
+              <Button
+                variant="contained"
+                onClick={() => saveMutation.mutate()}
+                disabled={saveMutation.isPending || confirmMutation.isPending}
+              >
+                {saveMutation.isPending ? 'Menyimpan…' : 'Simpan draft'}
+              </Button>
+            ) : null}
+            {measurement.status === 'DRAFT' &&
+            measurement.periodStatus === 'OPEN' &&
+            roles.includes('PROJECT_MANAGER') ? (
+              <Button
+                variant="outlined"
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      `Konfirmasi pengukuran revisi ${measurement.revisionNo}? Setelah dikonfirmasi, pengukuran menjadi acuan earned dan tidak dapat diubah.`,
+                    )
+                  ) {
+                    return;
+                  }
+                  setApiError(null);
+                  setFormError(null);
+                  confirmMutation.mutate();
+                }}
+                disabled={saveMutation.isPending || confirmMutation.isPending}
+              >
+                {confirmMutation.isPending ? 'Mengonfirmasi…' : 'Konfirmasi pengukuran'}
+              </Button>
+            ) : null}
+          </Stack>
         ) : null}
       </Stack>
     </Box>

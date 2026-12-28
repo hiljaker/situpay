@@ -46,4 +46,9 @@ export class UpdateMeasurementLinesDto {
   @ValidateNested({ each: true })
   @Type(() => UpdateMeasurementLineDto)
   lines!: UpdateMeasurementLineDto[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  note?: string;
 }

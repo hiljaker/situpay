@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -7,6 +8,10 @@ import {
   Alert,
   Box,
   Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Paper,
   Stack,
   Table,
@@ -15,6 +20,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TextField,
   Typography,
 } from '@mui/material';
 import { ApiClientError, apiFetch } from '@/lib/api';
@@ -73,6 +79,7 @@ export default function BillingPeriodDetailPage() {
   const periodId = Array.isArray(params.periodId) ? (params.periodId[0] ?? '') : params.periodId;
   const router = useRouter();
   const queryClient = useQueryClient();
+  const [createDialog, setCreateDialog] = useState<{ note: string } | null>(null);
 
   const meQuery = useQuery({
     queryKey: ['me'],
@@ -99,12 +106,13 @@ export default function BillingPeriodDetailPage() {
   });
 
   const createDraft = useMutation({
-    mutationFn: () =>
+    mutationFn: (note: string) =>
       apiFetch<MeasurementView>(`/api/v1/periods/${periodId}/measurements`, {
         method: 'POST',
-        body: {},
+        body: note.trim().length > 0 ? { note: note.trim() } : {},
       }),
     onSuccess: async (created) => {
+      setCreateDialog(null);
       await queryClient.invalidateQueries({ queryKey: ['measurements', periodId] });
       router.push(`/contracts/${contractId}/periods/${periodId}/measurements/${created.id}`);
     },
@@ -246,10 +254,15 @@ export default function BillingPeriodDetailPage() {
                 <Button
                   variant="contained"
                   size="small"
-                  onClick={() => createDraft.mutate()}
+                  onClick={() => {
+                    createDraft.reset();
+                    setCreateDialog({ note: '' });
+                  }}
                   disabled={createDraft.isPending}
                 >
-                  {createDraft.isPending ? 'Membuat draft…' : 'Buat draft pengukuran'}
+                  {measurements.some((measurement) => measurement.status === 'CONFIRMED')
+                    ? 'Buat revisi pengukuran'
+                    : 'Buat draft pengukuran'}
                 </Button>
               )}
             </Stack>
@@ -314,6 +327,72 @@ export default function BillingPeriodDetailPage() {
           ) : null}
         </Paper>
       </Stack>
+
+      <Dialog
+        open={createDialog !== null}
+        onClose={() => {
+          if (!createDraft.isPending) {
+            setCreateDialog(null);
+          }
+        }}
+        maxWidth="sm"
+        fullWidth
+      >
+        {createDialog ? (
+          <>
+            <DialogTitle>
+              {measurements.some((measurement) => measurement.status === 'CONFIRMED')
+                ? 'Buat revisi pengukuran'
+                : 'Buat draft pengukuran'}
+            </DialogTitle>
+            <DialogContent dividers>
+              <Stack spacing={2} sx={{ pt: 1 }}>
+                {createDraft.isError ? (
+                  <Alert severity="error">
+                    {createDraft.error instanceof ApiClientError
+                      ? createDraft.error.message
+                      : 'Draft pengukuran tidak dapat dibuat.'}
+                    {createDraft.error instanceof ApiClientError && createDraft.error.details ? (
+                      <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5 }}>
+                        {describeDetails(createDraft.error.details).map((detail, index) => (
+                          <li key={`${detail}-${index}`}>{detail}</li>
+                        ))}
+                      </Box>
+                    ) : null}
+                  </Alert>
+                ) : null}
+                <Typography variant="body2" color="text.secondary">
+                  Baris akan diprefill dari pengukuran CONFIRMED sebelumnya (atau 0 untuk item
+                  baru). Nilai kumulatif tetap dapat diubah selama periode OPEN.
+                </Typography>
+                <TextField
+                  label="Catatan revisi (opsional)"
+                  value={createDialog.note}
+                  onChange={(event) =>
+                    setCreateDialog({ ...createDialog, note: event.target.value })
+                  }
+                  multiline
+                  minRows={2}
+                  helperText="Wajib minimal 10 karakter bila revisi menurunkan nilai item."
+                  fullWidth
+                />
+              </Stack>
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setCreateDialog(null)} disabled={createDraft.isPending}>
+                Batal
+              </Button>
+              <Button
+                variant="contained"
+                onClick={() => createDraft.mutate(createDialog.note)}
+                disabled={createDraft.isPending}
+              >
+                {createDraft.isPending ? 'Membuat…' : 'Buat draft'}
+              </Button>
+            </DialogActions>
+          </>
+        ) : null}
+      </Dialog>
     </Box>
   );
 }

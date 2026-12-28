@@ -36,6 +36,7 @@ const requiredOperations = [
   'get /api/v1/periods/{periodId}/measurements',
   'get /api/v1/measurements/{measurementId}',
   'put /api/v1/measurements/{measurementId}/lines',
+  'post /api/v1/measurements/{measurementId}/confirm',
   'get /api/v1/periods/{periodId}',
   'patch /api/v1/periods/{periodId}',
   'post /api/v1/periods/{periodId}/close',

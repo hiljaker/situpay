@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, UseGuards } from '@nestjs/common';
+import { Idempotent } from '../../platform/http/idempotency.interceptor';
 import { CurrentAuth } from '../identity/current-auth.decorator';
 import type { AuthContext } from '../identity/auth.types';
 import { Roles } from '../identity/roles.decorator';
@@ -49,6 +50,18 @@ export class MeasurementsController {
     @Param('measurementId') measurementId: string,
   ): Promise<MeasurementView> {
     return this.measurements.get(auth, measurementId);
+  }
+
+  @Post('measurements/:measurementId/confirm')
+  @Idempotent()
+  @HttpCode(200)
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles('PROJECT_MANAGER')
+  confirm(
+    @CurrentAuth() auth: AuthContext,
+    @Param('measurementId') measurementId: string,
+  ): Promise<MeasurementView> {
+    return this.measurements.confirm(auth, measurementId);
   }
 
   @Put('measurements/:measurementId/lines')
