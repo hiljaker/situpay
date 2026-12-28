@@ -1,16 +1,28 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Alert, Box, Button, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useForm } from 'react-hook-form';
 import { ApiClientError, apiFetch } from '@/lib/api';
+import { useMe } from '@/api/hooks/use-auth';
+import { authenticatedHomePath } from '@/lib/session';
 import { loginSchema, type LoginValues } from '@/lib/auth-schemas';
 
 export default function LoginPage() {
   const router = useRouter();
+  const meQuery = useMe();
+  const authenticatedPath = meQuery.isSuccess
+    ? authenticatedHomePath(meQuery.data.activeOrganization)
+    : null;
+
+  useEffect(() => {
+    if (authenticatedPath) {
+      router.replace(authenticatedPath);
+    }
+  }, [authenticatedPath, router]);
   const [formError, setFormError] = useState<string | null>(null);
   const {
     register,
@@ -33,6 +45,16 @@ export default function LoginPage() {
     }
   });
 
+  if (meQuery.isPending || authenticatedPath) {
+    return (
+      <Box sx={{ maxWidth: 440, mx: 'auto', px: 2, py: { xs: 6, md: 9 } }}>
+        <Typography color="text.secondary">
+          {authenticatedPath ? 'Mengalihkan ke halaman Anda…' : 'Memeriksa sesi…'}
+        </Typography>
+      </Box>
+    );
+  }
+
   return (
     <Box sx={{ maxWidth: 440, mx: 'auto', px: 2, py: { xs: 6, md: 9 } }}>
       <Typography
@@ -47,7 +69,7 @@ export default function LoginPage() {
         MASUK
       </Typography>
       <Typography variant="h2" component="h1" sx={{ mb: 1 }}>
-        Lanjutkan ke buku besar proyek
+        Masuk ke ruang kerja proyek
       </Typography>
       <Typography color="text.secondary" sx={{ mb: 3 }}>
         Gunakan email dan kata sandi akun Situpay Anda.

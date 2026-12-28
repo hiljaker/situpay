@@ -9,13 +9,23 @@ interface ViolationSummary {
   nodes: number;
 }
 
-async function scan(page: Page, route: string): Promise<ViolationSummary[]> {
+interface OverflowSummary {
+  scrollWidth: number;
+  clientWidth: number;
+}
+
+interface PageAudit {
+  violations: ViolationSummary[];
+  overflow: OverflowSummary | null;
+}
+
+async function scan(page: Page, route: string): Promise<PageAudit> {
   await page.goto(route, { waitUntil: 'domcontentloaded' });
   await page.waitForLoadState('networkidle');
   const result = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
     .analyze();
-  return result.violations
+  const violations = result.violations
     .filter((violation) => violation.impact === 'critical' || violation.impact === 'serious')
     .map((violation) => ({
       id: violation.id,
@@ -23,6 +33,14 @@ async function scan(page: Page, route: string): Promise<ViolationSummary[]> {
       help: violation.help,
       nodes: violation.nodes.length,
     }));
+  const overflow = await page.evaluate<OverflowSummary | null>(() => {
+    const root = document.documentElement;
+    if (root.scrollWidth > root.clientWidth + 1) {
+      return { scrollWidth: root.scrollWidth, clientWidth: root.clientWidth };
+    }
+    return null;
+  });
+  return { violations, overflow };
 }
 
 async function routeFixtures(request: Parameters<typeof apiCall>[0]) {
@@ -62,11 +80,15 @@ async function scanRoutes(
   const publicContext = await browser.newContext({ viewport });
   const publicPage = await publicContext.newPage();
   const publicRoutes = ['/', '/login', '/register', '/verify/KODEACAKTIDAKADA'];
-  const failures: { route: string; violations: ViolationSummary[] }[] = [];
+  const failures: {
+    route: string;
+    violations: ViolationSummary[];
+    overflow: OverflowSummary | null;
+  }[] = [];
   for (const route of publicRoutes) {
-    const violations = await scan(publicPage, route);
-    if (violations.length > 0) {
-      failures.push({ route, violations });
+    const audit = await scan(publicPage, route);
+    if (audit.violations.length > 0 || audit.overflow) {
+      failures.push({ route, violations: audit.violations, overflow: audit.overflow });
     }
   }
   await publicContext.close();
@@ -86,9 +108,9 @@ async function scanRoutes(
     `/contracts/${contractId}/handover-events`,
   ];
   for (const route of adminRoutes) {
-    const violations = await scan(admin.page, route);
-    if (violations.length > 0) {
-      failures.push({ route, violations });
+    const audit = await scan(admin.page, route);
+    if (audit.violations.length > 0 || audit.overflow) {
+      failures.push({ route, violations: audit.violations, overflow: audit.overflow });
     }
   }
   await admin.context.close();
@@ -104,9 +126,9 @@ async function scanRoutes(
     '/portal/notifications',
   ];
   for (const route of ownerRoutes) {
-    const violations = await scan(owner.page, route);
-    if (violations.length > 0) {
-      failures.push({ route, violations });
+    const audit = await scan(owner.page, route);
+    if (audit.violations.length > 0 || audit.overflow) {
+      failures.push({ route, violations: audit.violations, overflow: audit.overflow });
     }
   }
   await owner.context.close();
@@ -114,7 +136,7 @@ async function scanRoutes(
   expect(failures, JSON.stringify(failures, null, 2)).toEqual([]);
 }
 
-test('axe scan rute utama desktop: 0 pelanggaran critical/serious', async ({
+test('axe & overflow scan rute utama desktop: 0 pelanggaran critical/serious, tanpa overflow horizontal', async ({
   browser,
   request,
 }) => {
@@ -122,7 +144,10 @@ test('axe scan rute utama desktop: 0 pelanggaran critical/serious', async ({
   await scanRoutes(browser, { width: 1280, height: 900 }, request);
 });
 
-test('axe scan rute utama mobile: 0 pelanggaran critical/serious', async ({ browser, request }) => {
+test('axe & overflow scan rute utama mobile: 0 pelanggaran critical/serious, tanpa overflow horizontal', async ({
+  browser,
+  request,
+}) => {
   test.setTimeout(180_000);
   await scanRoutes(browser, { width: 390, height: 844 }, request);
 });

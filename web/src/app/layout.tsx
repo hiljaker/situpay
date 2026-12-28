@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { AppRouterCacheProvider } from '@mui/material-nextjs/v16-appRouter';
-import '@fontsource-variable/space-grotesk';
+import '@fontsource-variable/ibm-plex-sans';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import './globals.css';
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
     template: '%s · Situpay',
   },
   description:
-    'Construction progress billing & financial operations: opname, sertifikasi owner, sertifikat, retensi, dan piutang dalam satu alur yang dapat diaudit.',
+    'Situpay mencatat opname, sertifikasi owner, sertifikat, retensi, dan piutang konstruksi dalam satu alur yang bisa diaudit.',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

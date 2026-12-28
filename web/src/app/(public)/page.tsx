@@ -2,48 +2,50 @@
 
 import Link from 'next/link';
 import { Box, Button, Container, Stack, Typography } from '@mui/material';
+import { useMe } from '@/api/hooks/use-auth';
+import { authenticatedHomeLabel, authenticatedHomePath } from '@/lib/session';
 import { palette } from '@/theme/theme';
 
 const facts = [
   {
-    label: 'Kumulatif, bukan tebak ulang',
-    body: 'Nilai termin periode ini selalu selisih dari kumulatif tersertifikasi sebelumnya. Opname, klaim, dan sertifikat memakai angka yang sama.',
+    label: 'Selisih dari kumulatif sebelumnya',
+    body: 'Nilai termin periode ini dihitung dari kumulatif tersertifikasi. Opname, klaim, dan sertifikat memakai angka yang sama.',
   },
   {
-    label: 'Owner menyertifikasi, bukan tanda tangan di PDF',
-    body: 'Owner Reviewer menetapkan angka per item di portalnya sendiri. Sertifikat dan invoice terbit otomatis dari keputusan itu.',
+    label: 'Owner menetapkan angka per item',
+    body: 'Owner Reviewer meninjau klaim di portalnya dan mengisi angka tersertifikasi tiap item. Sertifikat dan invoice terbit dari keputusan itu.',
   },
   {
-    label: 'Dokumen terbit tidak berubah diam-diam',
-    body: 'Setiap dokumen adalah snapshot dengan SHA-256 dan kode verifikasi. Koreksi lewat revisi dan adjustment, bukan edit.',
+    label: 'Dokumen terbit terkunci',
+    body: 'Setiap dokumen menyimpan snapshot dengan SHA-256 dan kode verifikasi. Perbaikan dilakukan lewat revisi baru; dokumen lama tetap dapat diverifikasi.',
   },
 ];
 
 const flow = [
   {
     step: '01',
-    title: 'Kontrak, SOV & kebijakan',
-    body: 'SOV berversi (harga satuan dan lump sum berbobot), kebijakan DP/retensi/pajak dibekukan saat aktivasi, addendum lewat approval.',
+    title: 'Kontrak, SOV, dan kebijakan',
+    body: 'SOV berversi untuk harga satuan dan lump sum berbobot. Kebijakan DP, retensi, dan pajak dibekukan saat aktivasi; addendum melewati approval.',
   },
   {
     step: '02',
-    title: 'Opname & pengajuan',
-    body: 'QS mengisi progres kumulatif, PM mengonfirmasi, lalu pengajuan pembayaran melewati approval internal PM → Finance dengan four-eyes.',
+    title: 'Opname dan pengajuan',
+    body: 'QS mengisi progres kumulatif, PM mengonfirmasi, lalu pengajuan pembayaran melewati approval PM dan Finance dengan four-eyes.',
   },
   {
     step: '03',
     title: 'Sertifikasi owner',
-    body: 'Owner Reviewer meninjau klaim dari portal terpisah dan menetapkan angka tersertifikasi per item di antara batas prev certified dan klaim.',
+    body: 'Owner Reviewer menetapkan angka tersertifikasi tiap item di antara prev certified dan klaim.',
   },
   {
     step: '04',
-    title: 'Sertifikat & dokumen immutable',
-    body: 'Billing engine menghitung DP, retensi, PPN/PPh, dan net payable; sertifikat, invoice, dan snapshot PDF terbit dengan QR verifikasi publik.',
+    title: 'Sertifikat dan dokumen',
+    body: 'Billing engine menghitung DP, retensi, PPN/PPh, dan net payable. Sertifikat, invoice, dan PDF terbit dengan QR verifikasi.',
   },
   {
     step: '05',
-    title: 'Pembayaran, retensi & piutang',
-    body: 'Alokasi pembayaran parsial, ledger DP dan retensi append-only, pelepasan retensi lewat PHO/FHO, aging piutang, dan tutup kontrak.',
+    title: 'Pembayaran, retensi, dan piutang',
+    body: 'Pembayaran dialokasikan sebagian atau penuh, ledger DP dan retensi bersifat append-only, retensi dilepas lewat PHO/FHO, dan aging piutang mengikuti sertifikat yang belum lunas.',
   },
 ];
 
@@ -51,22 +53,22 @@ const evidence = [
   {
     value: '1,3 ms',
     label: 'p95 hitung 5.000 item SOV',
-    note: 'Benchmark engine murni, 50 run di Apple M1',
+    note: '50 pengulangan engine murni di Apple M1',
   },
   {
     value: '187 ms',
     label: 'p99 baca API pada 50 koneksi × 60 detik',
-    note: '42.132 request, 0 error/timeout (autocannon)',
+    note: '42.132 request, 0 error (autocannon)',
   },
   {
     value: '120',
-    label: 'test integrasi lulus (40 suite)',
-    note: 'PostgreSQL nyata, termasuk suite keamanan & konkurensi',
+    label: 'uji integrasi lulus, 40 suite',
+    note: 'PostgreSQL nyata, termasuk suite keamanan',
   },
   {
     value: '0',
     label: 'pelanggaran axe critical/serious',
-    note: 'Rute utama desktop & mobile (WCAG 2 A/AA)',
+    note: 'Rute utama desktop dan mobile',
   },
 ];
 
@@ -75,6 +77,12 @@ const CASE_STUDY_URL = `${REPO_URL}/blob/main/docs/17-case-study.md`;
 const PERF_DOC_URL = `${REPO_URL}/blob/main/docs/19-performance-report.md`;
 
 export default function HomePage() {
+  const meQuery = useMe();
+  const homePath = meQuery.isSuccess
+    ? authenticatedHomePath(meQuery.data.activeOrganization)
+    : null;
+  const isAuthPending = meQuery.isPending;
+
   return (
     <Box>
       <Container maxWidth="lg" sx={{ pt: { xs: 6, md: 10 }, pb: { xs: 6, md: 8 } }}>
@@ -104,17 +112,26 @@ export default function HomePage() {
               Setiap termin punya jejak.
             </Typography>
             <Typography variant="body1" sx={{ color: 'text.secondary', maxWidth: 600, mb: 3.5 }}>
-              Situpay menghitung tagihan termin kontraktor utama dari kontrak, opname, dan keputusan
-              owner — sampai sertifikat, retensi, dan piutang. Bukan payment gateway, bukan general
-              ledger.
+              Situpay menghitung tagihan termin kontraktor dari kontrak, opname, dan keputusan owner
+              sampai sertifikat, retensi, dan piutang.
             </Typography>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ flexWrap: 'wrap' }}>
-              <Button component={Link} href="/register" variant="contained" size="large">
-                Buat akun kontraktor
-              </Button>
-              <Button component={Link} href="/login" variant="outlined" size="large">
-                Masuk ke aplikasi
-              </Button>
+              {isAuthPending ? (
+                <Box sx={{ minHeight: 48, minWidth: 210 }} aria-hidden="true" />
+              ) : homePath ? (
+                <Button component={Link} href={homePath} variant="contained" size="large">
+                  {authenticatedHomeLabel(homePath)}
+                </Button>
+              ) : (
+                <>
+                  <Button component={Link} href="/register" variant="contained" size="large">
+                    Buat akun kontraktor
+                  </Button>
+                  <Button component={Link} href="/login" variant="outlined" size="large">
+                    Masuk ke aplikasi
+                  </Button>
+                </>
+              )}
               <Button
                 component="a"
                 href={REPO_URL}
@@ -128,7 +145,7 @@ export default function HomePage() {
               </Button>
             </Stack>
             <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 2 }}>
-              Data demo sintetis tersedia di{' '}
+              Semua data demo sintetis. Daftar akun ada di{' '}
               <a
                 href={`${REPO_URL}#data-demo-sintetis`}
                 target="_blank"
@@ -137,7 +154,7 @@ export default function HomePage() {
               >
                 README repositori
               </a>
-              . Tidak ada data pelanggan nyata.
+              .
             </Typography>
           </Box>
 
@@ -152,20 +169,36 @@ export default function HomePage() {
             <Box
               component="img"
               src="/images/tupi-mascot.svg"
-              alt="Tupi si tupai menata koin retensi di samping buku besar termin"
+              alt="Ilustrasi tupai Situpay"
               sx={{
                 width: '100%',
-                maxWidth: 360,
+                maxWidth: 280,
                 display: 'block',
                 mx: 'auto',
-                borderRadius: '6px',
               }}
             />
             <Typography
               variant="body2"
-              sx={{ color: 'text.secondary', textAlign: 'center', mt: 2, fontStyle: 'italic' }}
+              sx={{ color: 'text.secondary', textAlign: 'center', mt: 2 }}
             >
-              Tupi menimbun untuk musim berikutnya. Retensi juga.
+              Tupai menyimpan untuk musim berikutnya. Retensi ditahan untuk masa pemeliharaan.
+            </Typography>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              component="p"
+              sx={{ textAlign: 'center', mt: 0.5 }}
+            >
+              Ilustrasi tupai:{' '}
+              <a
+                href="https://github.com/twitter/twemoji"
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: 'inherit', textDecoration: 'underline' }}
+              >
+                Twemoji
+              </a>{' '}
+              (CC-BY 4.0)
             </Typography>
           </Box>
         </Box>
@@ -206,11 +239,11 @@ export default function HomePage() {
 
       <Container maxWidth="lg" sx={{ py: { xs: 6, md: 8 } }}>
         <Typography variant="h2" component="h2" sx={{ mb: 0.75 }}>
-          Satu alur dari opname sampai piutang
+          Alur dari opname sampai piutang
         </Typography>
         <Typography color="text.secondary" sx={{ mb: 3, maxWidth: 720 }}>
-          Yang dicatat sistem adalah fakta kontrak, pengukuran, dan keputusan. Angka tagihan
-          dihitung ulang secara deterministik dari fakta tersebut.
+          Sistem mencatat kontrak, pengukuran, dan keputusan. Billing engine menghitung tagihan dari
+          data itu.
         </Typography>
         <Box component="ol" sx={{ listStyle: 'none', p: 0, m: 0 }}>
           {flow.map((item) => (
@@ -244,7 +277,7 @@ export default function HomePage() {
               <Typography
                 variant="body2"
                 color="text.secondary"
-                sx={{ gridColumn: { xs: '2', sm: 'auto' } }}
+                sx={{ gridColumn: { xs: '2', sm: 'auto' }, minWidth: 0 }}
               >
                 {item.body}
               </Typography>
@@ -257,16 +290,15 @@ export default function HomePage() {
         <Container maxWidth="lg" sx={{ py: { xs: 5, md: 7 } }}>
           <Stack
             direction={{ xs: 'column', sm: 'row' }}
-            spacing={1}
+            spacing={1.5}
             sx={{ justifyContent: 'space-between', alignItems: { sm: 'baseline' }, mb: 2.5 }}
           >
             <Box>
               <Typography variant="h2" component="h2" sx={{ mb: 0.5 }}>
-                Yang sudah diukur
+                Hasil pengukuran
               </Typography>
               <Typography color="text.secondary">
-                Angka di bawah berasal dari pengukuran lokal 28 Desember 2026 (Apple M1, Node 24,
-                PostgreSQL 16) — bukan estimasi.
+                Diukur 28 Desember 2026 di Apple M1, Node 24, dan PostgreSQL 16.
               </Typography>
             </Box>
             <Button
@@ -277,13 +309,13 @@ export default function HomePage() {
               variant="outlined"
               size="small"
             >
-              Laporan performa & keamanan
+              Baca laporan performa
             </Button>
           </Stack>
           <Box
             sx={{
               display: 'grid',
-              gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' },
+              gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(4, 1fr)' },
               gap: 2,
             }}
           >
@@ -315,7 +347,7 @@ export default function HomePage() {
             ))}
           </Box>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 2.5 }}>
-            Detail metodologi, batasan, dan hasil lengkap ada di{' '}
+            Metodologi, batasan, dan hasil lengkap ada di laporan performa dan{' '}
             <a
               href={CASE_STUDY_URL}
               target="_blank"
@@ -324,7 +356,7 @@ export default function HomePage() {
             >
               case study
             </a>
-            . Proyek ini portofolio teknis dengan data sintetis, bukan produk komersial atau nasihat
+            . Proyek ini portofolio teknis dengan data sintetis; bukan produk komersial atau nasihat
             pajak/hukum.
           </Typography>
         </Container>
@@ -338,7 +370,7 @@ export default function HomePage() {
             sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' } }}
           >
             <Typography variant="body2" color="text.secondary">
-              Situpay — construction progress billing & financial operations.
+              Situpay · Construction progress billing & financial operations
             </Typography>
             <Stack direction="row" spacing={2}>
               <a
@@ -358,10 +390,10 @@ export default function HomePage() {
                 Case study
               </a>
               <Link
-                href="/login"
+                href={homePath ?? '/login'}
                 style={{ color: palette.ink, fontSize: '0.875rem', fontWeight: 600 }}
               >
-                Masuk
+                {homePath ? authenticatedHomeLabel(homePath) : 'Masuk'}
               </Link>
             </Stack>
           </Stack>
