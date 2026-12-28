@@ -84,4 +84,7 @@ export const queryKeys = {
   documents: {
     list: (entityType: string, entityId: string) => ['documents', entityType, entityId] as const,
   },
+  verify: {
+    detail: (code: string) => ['verify', code] as const,
+  },
 } as const;
