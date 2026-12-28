@@ -392,6 +392,7 @@ model Contract {
   paymentCertificates     PaymentCertificate[]
   retentionEntries        RetentionLedgerEntry[]
   payments                Payment[]
+  handoverEvents          HandoverEvent[]
 
   @@unique([contractorOrgId, number])
   @@index([projectId])
@@ -857,4 +858,34 @@ model ApplicationAdjustment {
 
   @@index([revisionId])
   @@map("application_adjustments")
+}
+
+
+enum HandoverKind {
+  PHO
+  FHO
+}
+
+enum HandoverStatus {
+  PENDING_OWNER
+  CONFIRMED
+  REJECTED
+}
+
+model HandoverEvent {
+  id                String         @id @default(uuid()) @db.Uuid
+  contractId        String         @map("contract_id") @db.Uuid
+  kind              HandoverKind
+  eventDate         DateTime       @map("event_date") @db.Date
+  note              String?        @db.VarChar(500)
+  status            HandoverStatus @default(PENDING_OWNER)
+  createdByUserId   String?        @map("created_by_user_id") @db.Uuid
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  confirmedByUserId String?        @map("confirmed_by_user_id") @db.Uuid
+  confirmedAt       DateTime?      @map("confirmed_at") @db.Timestamptz(6)
+  rejectionComment  String?        @map("rejection_comment") @db.VarChar(2000)
+  contract          Contract       @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@index([contractId, kind])
+  @@map("handover_events")
 }

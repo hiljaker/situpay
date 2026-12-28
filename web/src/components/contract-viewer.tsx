@@ -305,6 +305,14 @@ export function ContractViewer({
             >
               Sertifikat
             </Button>
+            <Button
+              component={Link}
+              href={`/portal/contracts/${contractId}/handover-events`}
+              variant="outlined"
+              size="small"
+            >
+              PHO/FHO
+            </Button>
           </>
         ) : contract.status === 'DRAFT' ? (
           <>
@@ -392,6 +400,14 @@ export function ContractViewer({
               size="small"
             >
               Sertifikat
+            </Button>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/handover-events`}
+              variant="outlined"
+              size="small"
+            >
+              PHO/FHO
             </Button>
           </>
         ) : null}

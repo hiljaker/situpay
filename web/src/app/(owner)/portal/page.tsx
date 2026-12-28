@@ -32,6 +32,13 @@ interface ProjectView {
   contracts: ProjectContractSummary[];
 }
 
+interface HandoverEventSummary {
+  id: string;
+  kind: 'PHO' | 'FHO';
+  eventDate: string;
+  status: string;
+}
+
 interface OwnerApplicationSummary {
   id: string;
   number: string;
@@ -115,6 +122,33 @@ export default function OwnerPortalPage() {
     retry: false,
   });
 
+  const pendingHandoversQuery = useQuery({
+    queryKey: ['portal-pending-handovers', projects?.map((project) => project.id).join(',') ?? ''],
+    queryFn: async () => {
+      const contracts = (projects ?? []).flatMap((project) =>
+        project.contracts.map((contract) => ({ ...contract, projectName: project.name })),
+      );
+      const groups = await Promise.all(
+        contracts.map(async (contract) => {
+          const events = await apiFetch<HandoverEventSummary[]>(
+            `/api/v1/contracts/${contract.id}/handover-events`,
+          );
+          return events
+            .filter((event) => event.status === 'PENDING_OWNER')
+            .map((event) => ({
+              event,
+              contractId: contract.id,
+              contractNumber: contract.number,
+              contractTitle: contract.title,
+            }));
+        }),
+      );
+      return groups.flat();
+    },
+    enabled: meQuery.isSuccess && projectsQuery.isSuccess,
+    retry: false,
+  });
+
   if (meQuery.isLoading) {
     return (
       <Box sx={{ maxWidth: 1040, mx: 'auto', px: 2, py: 5 }}>
@@ -138,6 +172,7 @@ export default function OwnerPortalPage() {
 
   const pending = pendingQuery.data ?? [];
   const pendingApplications = pendingApplicationsQuery.data ?? [];
+  const pendingHandovers = pendingHandoversQuery.data ?? [];
 
   return (
     <Box sx={{ maxWidth: 1040, mx: 'auto', px: 2, py: { xs: 4, md: 5 } }}>
@@ -279,6 +314,64 @@ export default function OwnerPortalPage() {
           </Stack>
         </Box>
 
+        <Box component="section" id="pho-fho">
+          <Typography variant="h3" component="h2" sx={{ mb: 1.5 }}>
+            Menunggu konfirmasi PHO/FHO
+          </Typography>
+          {pendingHandoversQuery.isError ? (
+            <Alert severity="error">
+              {pendingHandoversQuery.error instanceof ApiClientError
+                ? pendingHandoversQuery.error.message
+                : 'Antrean PHO/FHO tidak dapat dimuat.'}
+            </Alert>
+          ) : null}
+          {pendingHandoversQuery.isSuccess && pendingHandovers.length === 0 ? (
+            <Paper sx={{ p: 2.5 }}>
+              <Typography color="text.secondary">
+                Tidak ada event PHO/FHO yang menunggu konfirmasi Anda.
+              </Typography>
+            </Paper>
+          ) : null}
+          <Stack spacing={1.5}>
+            {pendingHandovers.map((item) => (
+              <Paper key={item.event.id} sx={{ p: 2.5 }}>
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  spacing={2}
+                  sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' } }}
+                >
+                  <Box>
+                    <Typography
+                      sx={{
+                        fontFamily: 'var(--font-mono)',
+                        fontSize: '0.75rem',
+                        letterSpacing: '0.06em',
+                        color: 'text.secondary',
+                      }}
+                    >
+                      {item.event.kind} · KONTRAK {item.contractNumber}
+                    </Typography>
+                    <Typography variant="h3" component="h3" sx={{ mt: 0.5 }}>
+                      Event {item.event.kind} — {item.event.eventDate}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {item.contractTitle}
+                    </Typography>
+                  </Box>
+                  <Button
+                    component={Link}
+                    href={`/portal/contracts/${item.contractId}/handover-events`}
+                    variant="contained"
+                    size="small"
+                  >
+                    Tinjau PHO/FHO
+                  </Button>
+                </Stack>
+              </Paper>
+            ))}
+          </Stack>
+        </Box>
+
         <Box component="section">
           <Typography variant="h3" component="h2" sx={{ mb: 1.5 }}>
             Proyek Anda
@@ -364,6 +457,14 @@ export default function OwnerPortalPage() {
                             size="small"
                           >
                             Sertifikat
+                          </Button>
+                          <Button
+                            component={Link}
+                            href={`/portal/contracts/${contract.id}/handover-events`}
+                            variant="outlined"
+                            size="small"
+                          >
+                            PHO/FHO
                           </Button>
                         </Stack>
                       </Stack>

@@ -6,6 +6,8 @@ import { TaxModule } from '../tax/tax.module';
 import { AdvanceLedgerController } from './advance-ledger.controller';
 import { AdvanceLedgerService } from './advance-ledger.service';
 import { CertificatesController } from './certificates.controller';
+import { HandoverEventsController } from './handover-events.controller';
+import { HandoverEventsService } from './handover-events.service';
 import { CertificatesService } from './certificates.service';
 import { ContractPositionController } from './contract-position.controller';
 import { ContractPositionService } from './contract-position.service';
@@ -26,6 +28,7 @@ import { PeriodsService } from './periods.service';
     PaymentApplicationsController,
     CertificatesController,
     AdvanceLedgerController,
+    HandoverEventsController,
   ],
   providers: [
     PeriodsService,
@@ -35,6 +38,7 @@ import { PeriodsService } from './periods.service';
     PaymentApplicationApprovalHandler,
     CertificatesService,
     AdvanceLedgerService,
+    HandoverEventsService,
   ],
   exports: [PeriodsService, MeasurementsService, PaymentApplicationsService, CertificatesService],
 })

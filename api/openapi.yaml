@@ -1461,6 +1461,113 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/contracts/{contractId}/handover-events:
+    get:
+      tags: [Billing]
+      operationId: listHandoverEvents
+      description: Daftar event PHO/FHO kontrak (kontraktor; owner dengan akses proyek)
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Daftar event PHO/FHO
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HandoverEventView'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Billing]
+      operationId: createHandoverEvent
+      description: Mencatat event PHO/FHO (PM atau Finance) sebagai PENDING_OWNER. Satu event non-REJECTED per jenis; FHO wajib setelah PHO dan tanggal FHO >= tanggal PHO.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, eventDate]
+              properties:
+                kind:
+                  type: string
+                  enum: [PHO, FHO]
+                eventDate:
+                  type: string
+                  format: date
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        '201':
+          description: Event tercatat dengan status PENDING_OWNER
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverEventView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: CONTRACT_STATE_CONFLICT, HANDOVER_SEQUENCE_INVALID, HANDOVER_PENDING_EXISTS, atau HANDOVER_ALREADY_CONFIRMED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/handover-events/{eventId}/owner-decision:
+    post:
+      tags: [Billing]
+      operationId: decideHandoverEventByOwner
+      description: Owner Reviewer mengonfirmasi atau menolak event PHO/FHO. REJECT wajib komentar. FHO hanya dapat dikonfirmasi setelah PHO CONFIRMED.
+      parameters:
+        - $ref: '#/components/parameters/HandoverEventId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [APPROVE, REJECT]
+                comment:
+                  type: string
+                  maxLength: 2000
+                  description: Wajib untuk REJECT
+      responses:
+        '200':
+          description: Event CONFIRMED atau REJECTED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverEventView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: HANDOVER_SEQUENCE_INVALID, HANDOVER_ALREADY_CONFIRMED, atau HANDOVER_STATE_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/contracts/{contractId}/advance-ledger:
     get:
       tags: [Billing]
@@ -2452,6 +2559,13 @@ components:
         format: uuid
     CertificateId:
       name: certificateId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    HandoverEventId:
+      name: eventId
       in: path
       required: true
       schema:
@@ -3842,6 +3956,41 @@ components:
           items:
             type: object
             additionalProperties: true
+    HandoverEventView:
+      type: object
+      required: [id, contractId, kind, eventDate, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [PHO, FHO]
+        eventDate:
+          type: string
+          format: date
+        note:
+          type: [string, 'null']
+        status:
+          type: string
+          enum: [PENDING_OWNER, CONFIRMED, REJECTED]
+        createdByUserId:
+          type: [string, 'null']
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        confirmedByUserId:
+          type: [string, 'null']
+          format: uuid
+        confirmedAt:
+          type: [string, 'null']
+          format: date-time
+        rejectionComment:
+          type: [string, 'null']
     AdvanceLedgerView:
       type: object
       required: [contractId, advanceAmount, advanceRecovered, balance, entryCount, entries]
