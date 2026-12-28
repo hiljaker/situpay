@@ -36,6 +36,8 @@ const requiredOperations = [
   'post /api/v1/contracts/{contractId}/draft/sov-items',
   'patch /api/v1/contracts/{contractId}/draft/sov-items/{itemId}',
   'delete /api/v1/contracts/{contractId}/draft/sov-items/{itemId}',
+  'post /api/v1/contracts/{contractId}/draft/sov-import',
+  'post /api/v1/contracts/{contractId}/draft/sov-import/{importId}/commit',
   'post /api/v1/contracts/{contractId}/activate',
   'get /api/v1/contracts/{contractId}/versions',
   'get /api/v1/contracts/{contractId}/versions/{versionNo}',

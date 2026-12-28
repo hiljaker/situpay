@@ -768,6 +768,73 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/draft/sov-import:
+    post:
+      tags: [Contracts]
+      operationId: previewSovImport
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: File CSV atau XLSX (maks. 5 MB, 5.000 baris data)
+                locale:
+                  type: string
+                  enum: [id, en]
+                  default: id
+      responses:
+        '201':
+          description: Preview impor (tidak mengubah SOV); berisi rows, errors, totalAmount, fileHash, importId
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/draft/sov-import/{importId}/commit:
+    post:
+      tags: [Contracts]
+      operationId: commitSovImport
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/ImportId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '200':
+          description: Impor di-commit atomik; item SOV dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [importId, imported, totalAmount]
+                properties:
+                  importId:
+                    type: string
+                    format: uuid
+                  imported:
+                    type: integer
+                  totalAmount:
+                    type: integer
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/v1/contracts/{contractId}/activate:
     post:
       tags: [Contracts]
@@ -936,6 +1003,13 @@ components:
         maxLength: 128
     ProjectId:
       name: projectId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ImportId:
+      name: importId
       in: path
       required: true
       schema:

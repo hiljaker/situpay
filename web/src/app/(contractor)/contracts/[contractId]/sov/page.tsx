@@ -243,10 +243,20 @@ export default function SovEditorPage() {
       <Typography variant="h2" component="h1" sx={{ mb: 0.5 }}>
         {contract.number} — {contract.title}
       </Typography>
-      <Typography color="text.secondary" sx={{ mb: 3 }}>
+      <Typography color="text.secondary" sx={{ mb: 2 }}>
         Tambahkan item pekerjaan sampai total SOV sama dengan nilai kontrak{' '}
         {formatRupiah(contract.baselineContractSum)}.
       </Typography>
+      <Stack direction="row" spacing={1} sx={{ mb: 3 }}>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/sov/import`}
+          variant="outlined"
+          size="small"
+        >
+          Impor CSV/XLSX
+        </Button>
+      </Stack>
 
       {draft ? (
         <Paper sx={{ p: 2.5, mb: 3 }}>
