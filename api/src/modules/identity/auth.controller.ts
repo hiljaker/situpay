@@ -64,7 +64,7 @@ export class AuthController {
     @CurrentAuth() auth: AuthContext,
     @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
-    await this.auth.logout(auth.sessionId);
+    await this.auth.logout(auth);
     response.clearCookie(SESSION_COOKIE, clearSessionCookieOptions(this.config));
   }
 

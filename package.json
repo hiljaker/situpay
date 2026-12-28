@@ -28,7 +28,8 @@
   "pnpm": {
     "overrides": {
       "effect": "3.22.1",
-      "deepmerge-ts": "8.0.2"
+      "deepmerge-ts": "8.0.2",
+      "unzipper": "0.12.5"
     }
   }
 }

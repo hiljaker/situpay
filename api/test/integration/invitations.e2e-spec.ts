@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import { RateLimitService } from '../../src/platform/http/rate-limit.service';
@@ -67,6 +68,7 @@ describe('Owner invitations (e2e)', () => {
       .post('/api/v1/invitations')
       .set(WEB_HEADERS)
       .set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID())
       .send(body);
     return { status: response.status, body: response.body as Record<string, unknown> };
   }

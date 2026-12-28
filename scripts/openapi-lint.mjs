@@ -24,6 +24,23 @@ const requiredOperations = [
   'delete /api/v1/invitations/{invitationId}',
   'get /api/v1/invitations/{token}/preview',
   'post /api/v1/invitations/accept',
+  'get /api/v1/audit-events',
+  'get /api/v1/projects',
+  'post /api/v1/projects',
+  'get /api/v1/projects/{projectId}',
+  'patch /api/v1/projects/{projectId}',
+  'post /api/v1/projects/{projectId}/contracts',
+  'get /api/v1/contracts/{contractId}',
+  'patch /api/v1/contracts/{contractId}',
+  'get /api/v1/contracts/{contractId}/draft/sov-items',
+  'post /api/v1/contracts/{contractId}/draft/sov-items',
+  'patch /api/v1/contracts/{contractId}/draft/sov-items/{itemId}',
+  'delete /api/v1/contracts/{contractId}/draft/sov-items/{itemId}',
+  'post /api/v1/contracts/{contractId}/draft/sov-import',
+  'post /api/v1/contracts/{contractId}/draft/sov-import/{importId}/commit',
+  'post /api/v1/contracts/{contractId}/activate',
+  'get /api/v1/contracts/{contractId}/versions',
+  'get /api/v1/contracts/{contractId}/versions/{versionNo}',
 ];
 
 const httpMethods = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);

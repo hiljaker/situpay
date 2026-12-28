@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { ApiError } from '../../platform/http/api-error';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import { PasswordService } from '../../platform/security/password.service';
 import { generateOpaqueToken, sha256Hex } from '../../platform/security/token';
@@ -24,6 +25,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly password: PasswordService,
+    private readonly audit: AuditService,
   ) {}
 
   async registerContractor(
@@ -58,6 +60,17 @@ export class AuthService {
 
       const token = await this.issueSession(created.user.id, created.organization.id, meta);
       const me = await this.buildMe(created.user.id, created.organization.id);
+      await this.audit.record({
+        organizationId: created.organization.id,
+        actorUserId: created.user.id,
+        actorOrgId: created.organization.id,
+        actorRoles: ['CONTRACTOR_ADMIN'],
+        entityType: 'Organization',
+        entityId: created.organization.id,
+        action: 'auth.contractor_registered',
+        summary: `Organisasi ${created.organization.name} terdaftar`,
+        metadata: { userId: created.user.id },
+      });
       return { token, me };
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -77,23 +90,55 @@ export class AuthService {
     });
 
     if (!user || !user.isActive) {
+      await this.recordLoginFailed();
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Email atau kata sandi salah');
     }
     const valid = await this.password.verify(user.passwordHash, dto.password);
     if (!valid) {
+      await this.recordLoginFailed();
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Email atau kata sandi salah');
     }
 
     const activeOrgId = user.memberships[0]?.organizationId ?? null;
     const token = await this.issueSession(user.id, activeOrgId, meta);
     const me = await this.buildMe(user.id, activeOrgId);
+    await this.audit.record({
+      organizationId: activeOrgId,
+      actorUserId: user.id,
+      actorOrgId: activeOrgId,
+      actorRoles: me.activeOrganization?.roles ?? [],
+      entityType: 'Session',
+      entityId: 'session',
+      action: 'auth.login',
+      summary: 'Login berhasil',
+    });
     return { token, me };
   }
 
-  async logout(sessionId: string): Promise<void> {
+  async logout(auth: AuthContext): Promise<void> {
     await this.prisma.session.updateMany({
-      where: { id: sessionId, revokedAt: null },
+      where: { id: auth.sessionId, revokedAt: null },
       data: { revokedAt: new Date() },
+    });
+    await this.audit.record({
+      auth,
+      entityType: 'Session',
+      entityId: auth.sessionId,
+      action: 'auth.logout',
+      summary: 'Logout',
+    });
+  }
+
+  private async recordLoginFailed(): Promise<void> {
+    await this.audit.record({
+      organizationId: null,
+      actorUserId: null,
+      actorOrgId: null,
+      actorRoles: [],
+      entityType: 'Session',
+      entityId: 'anonymous',
+      action: 'auth.login_failed',
+      summary: 'Login gagal',
     });
   }
 
@@ -112,7 +157,19 @@ export class AuthService {
       where: { id: auth.sessionId },
       data: { activeOrgId: organizationId },
     });
-    return this.buildMe(auth.userId, organizationId);
+    const me = await this.buildMe(auth.userId, organizationId);
+    await this.audit.record({
+      organizationId,
+      actorUserId: auth.userId,
+      actorOrgId: auth.organizationId,
+      actorRoles: auth.roles,
+      entityType: 'Session',
+      entityId: auth.sessionId,
+      action: 'auth.org_switched',
+      summary: 'Organisasi aktif diganti',
+      metadata: { fromOrganizationId: auth.organizationId, toOrganizationId: organizationId },
+    });
+    return me;
   }
 
   async updateProfile(auth: AuthContext, dto: UpdateProfileDto): Promise<MeResponse> {
@@ -120,7 +177,15 @@ export class AuthService {
       where: { id: auth.userId },
       data: { name: dto.name.trim() },
     });
-    return this.buildMe(auth.userId, auth.organizationId);
+    const me = await this.buildMe(auth.userId, auth.organizationId);
+    await this.audit.record({
+      auth,
+      entityType: 'User',
+      entityId: auth.userId,
+      action: 'auth.profile_updated',
+      summary: 'Profil pengguna diperbarui',
+    });
+    return me;
   }
 
   async changePassword(auth: AuthContext, dto: ChangePasswordDto): Promise<void> {
@@ -140,6 +205,13 @@ export class AuthService {
         data: { revokedAt: new Date() },
       }),
     ]);
+    await this.audit.record({
+      auth,
+      entityType: 'User',
+      entityId: auth.userId,
+      action: 'auth.password_changed',
+      summary: 'Kata sandi diubah; sesi lain dicabut',
+    });
   }
 
   private async issueSession(

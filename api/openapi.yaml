@@ -17,6 +17,9 @@ tags:
   - name: Auth
   - name: Organizations
   - name: Invitations
+  - name: Audit
+  - name: Projects
+  - name: Contracts
 paths:
   /healthz:
     get:
@@ -30,6 +33,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthResponse'
+  /readyz:
+    get:
+      tags: [Health]
+      operationId: readyz
+      security: []
+      responses:
+        '200':
+          description: Semua dependency siap
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, checks]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok, error]
+                  checks:
+                    type: object
+                    additionalProperties:
+                      type: string
+        '503':
+          description: Salah satu dependency tidak siap
+  /metrics:
+    get:
+      tags: [Health]
+      operationId: metrics
+      security: []
+      responses:
+        '200':
+          description: Metrik Prometheus (text/plain)
+          content:
+            text/plain:
+              schema:
+                type: string
   /api/v1/auth/register-contractor:
     post:
       tags: [Auth]
@@ -305,6 +343,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Origin'
         - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -402,6 +441,534 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/projects:
+    get:
+      tags: [Projects]
+      operationId: listProjects
+      responses:
+        '200':
+          description: Daftar proyek organisasi kontraktor aktif
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Projects]
+      operationId: createProject
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code:
+                  type: string
+                  minLength: 2
+                  maxLength: 64
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+                location:
+                  type: string
+                  maxLength: 300
+                ownerOrgId:
+                  type: string
+                  format: uuid
+      responses:
+        '201':
+          description: Proyek dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/projects/{projectId}:
+    get:
+      tags: [Projects]
+      operationId: getProject
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: Detail proyek
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Projects]
+      operationId: updateProject
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+                location:
+                  type: string
+                  maxLength: 300
+                ownerOrgId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Proyek diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/projects/{projectId}/contracts:
+    post:
+      tags: [Contracts]
+      operationId: createContract
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [number, title, startDate, plannedCompletionDate, baselineContractSum]
+              properties:
+                number:
+                  type: string
+                  minLength: 2
+                  maxLength: 64
+                title:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+                startDate:
+                  type: string
+                  format: date
+                plannedCompletionDate:
+                  type: string
+                  format: date
+                defectLiabilityMonths:
+                  type: integer
+                  minimum: 0
+                  maximum: 120
+                baselineContractSum:
+                  type: integer
+                  minimum: 1
+                policy:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '201':
+          description: Kontrak draft dibuat (versi 0 baseline)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}:
+    get:
+      tags: [Contracts]
+      operationId: getContract
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Detail kontrak
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Contracts]
+      operationId: updateContract
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Kontrak draft diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/draft/sov-items:
+    get:
+      tags: [Contracts]
+      operationId: listDraftSovItems
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Daftar item SOV draft beserta total dan selisih terhadap nilai kontrak
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    post:
+      tags: [Contracts]
+      operationId: createDraftSovItem
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, description, measurementMode]
+              properties:
+                code:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                description:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+                category:
+                  type: string
+                  maxLength: 100
+                measurementMode:
+                  type: string
+                  enum: [QUANTITY, WEIGHT]
+                unit:
+                  type: string
+                  maxLength: 32
+                quantity:
+                  type: string
+                  description: Desimal maksimal 4 angka (wajib untuk QUANTITY)
+                unitRate:
+                  type: string
+                  description: Desimal maksimal 2 angka (wajib untuk QUANTITY)
+                amount:
+                  type: integer
+                  description: Rupiah; untuk WEIGHT wajib dan boleh negatif; untuk QUANTITY jika diisi harus sama dengan hasil hitung
+                sortOrder:
+                  type: integer
+                  minimum: 0
+      responses:
+        '201':
+          description: Item SOV dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/draft/sov-items/{itemId}:
+    patch:
+      tags: [Contracts]
+      operationId: updateDraftSovItem
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/ItemId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Item SOV diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Contracts]
+      operationId: deleteDraftSovItem
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/ItemId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '204':
+          description: Item SOV dihapus dari draft
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/draft/sov-import:
+    post:
+      tags: [Contracts]
+      operationId: previewSovImport
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: File CSV atau XLSX (maks. 5 MB, 5.000 baris data)
+                locale:
+                  type: string
+                  enum: [id, en]
+                  default: id
+      responses:
+        '201':
+          description: Preview impor (tidak mengubah SOV); berisi rows, errors, totalAmount, fileHash, importId
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/draft/sov-import/{importId}/commit:
+    post:
+      tags: [Contracts]
+      operationId: commitSovImport
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/ImportId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '200':
+          description: Impor di-commit atomik; item SOV dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [importId, imported, totalAmount]
+                properties:
+                  importId:
+                    type: string
+                    format: uuid
+                  imported:
+                    type: integer
+                  totalAmount:
+                    type: integer
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/activate:
+    post:
+      tags: [Contracts]
+      operationId: activateContract
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedContractSum]
+              properties:
+                expectedContractSum:
+                  type: integer
+                  minimum: 1
+      responses:
+        '201':
+          description: Kontrak aktif; versi 0 disetujui; DP ESTABLISHED bila DP > 0
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/versions:
+    get:
+      tags: [Contracts]
+      operationId: listContractVersions
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Daftar versi kontrak
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/versions/{versionNo}:
+    get:
+      tags: [Contracts]
+      operationId: getContractVersion
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - name: versionNo
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: Detail versi kontrak
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/audit-events:
+    get:
+      tags: [Audit]
+      operationId: listAuditEvents
+      parameters:
+        - name: entityType
+          in: query
+          schema:
+            type: string
+        - name: entityId
+          in: query
+          schema:
+            type: string
+        - name: actorUserId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Audit trail append-only milik organisasi aktif
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEventView'
+                  nextCursor:
+                    type: [string, 'null']
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 components:
   securitySchemes:
     cookieAuth:
@@ -425,6 +992,43 @@ components:
       schema:
         type: string
         enum: [situpay-web]
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Kunci idempotensi unik per user+method+path (16–128 karakter); retry dengan key sama mengembalikan respons yang sama.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ImportId:
+      name: importId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ContractId:
+      name: contractId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     MembershipId:
       name: membershipId
       in: path
@@ -470,6 +1074,49 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
   schemas:
+    AuditEventView:
+      type: object
+      required:
+        [
+          id,
+          occurredAt,
+          organizationId,
+          actorUserId,
+          actorRoles,
+          entityType,
+          entityId,
+          action,
+          requestId,
+          summary,
+          metadata,
+        ]
+      properties:
+        id:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+        organizationId:
+          type: [string, 'null']
+        actorUserId:
+          type: [string, 'null']
+        actorRoles:
+          type: array
+          items:
+            type: string
+        entityType:
+          type: string
+        entityId:
+          type: string
+        action:
+          type: string
+        requestId:
+          type: [string, 'null']
+        summary:
+          type: string
+        metadata:
+          type: [object, 'null']
+          additionalProperties: true
     HealthResponse:
       type: object
       required: [status]

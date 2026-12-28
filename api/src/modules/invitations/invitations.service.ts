@@ -2,11 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { InvitationStatus, OrganizationType, OrgRole, Prisma } from '@prisma/client';
 import { ApiError } from '../../platform/http/api-error';
-import { MailService } from '../../platform/mail/mail.service';
 import { PrismaService } from '../../platform/prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { PasswordService } from '../../platform/security/password.service';
 import { generateOpaqueToken, sha256Hex } from '../../platform/security/token';
 import type { AuthContext, MeResponse } from '../identity/auth.types';
+import { JobQueueService } from '../jobs/job-queue.service';
 import type { CreateInvitationDto } from './dto/invitations.dto';
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -36,8 +37,9 @@ export class InvitationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
-    private readonly mail: MailService,
+    private readonly jobs: JobQueueService,
     private readonly passwords: PasswordService,
+    private readonly audit: AuditService,
   ) {}
 
   async create(
@@ -114,13 +116,22 @@ export class InvitationsService {
     const webUrl = this.config.get('WEB_URL') ?? 'http://localhost:3000';
     const inviteUrl = `${webUrl}/invite/${token}`;
 
-    await this.mail.sendInvitation({
+    await this.jobs.enqueue('EMAIL_SEND', {
       to: email,
       inviteUrl,
       projectName: project.name,
       contractorName: project.contractorOrg.name,
       ownerOrgName: resolved.name,
       role: dto.role,
+    });
+
+    await this.audit.record({
+      auth,
+      entityType: 'Invitation',
+      entityId: invitation.id,
+      action: 'invitation.created',
+      summary: `Undangan owner dibuat untuk proyek ${project.name}`,
+      metadata: { role: dto.role, projectId: project.id, ownerOrgId: resolved.id },
     });
 
     return { invitation: this.toSummary(invitation), inviteUrl };
@@ -148,6 +159,13 @@ export class InvitationsService {
     await this.prisma.invitation.update({
       where: { id: invitation.id },
       data: { status: 'REVOKED', revokedAt: new Date() },
+    });
+    await this.audit.record({
+      auth,
+      entityType: 'Invitation',
+      entityId: invitation.id,
+      action: 'invitation.revoked',
+      summary: 'Undangan owner dicabut',
     });
   }
 
@@ -235,6 +253,17 @@ export class InvitationsService {
           expiresAt: new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000),
         },
       });
+      await this.audit.record({
+        organizationId: invitation.ownerOrgId,
+        actorUserId: userId,
+        actorOrgId: invitation.ownerOrgId,
+        actorRoles: [invitation.role],
+        entityType: 'Invitation',
+        entityId: invitation.id,
+        action: 'invitation.accepted',
+        summary: 'Undangan owner diterima',
+        metadata: { projectId: invitation.projectId, role: invitation.role },
+      });
       return {
         me: await this.buildMe(userId, invitation.ownerOrgId),
         cookieToken,
@@ -266,6 +295,17 @@ export class InvitationsService {
       });
     }
 
+    await this.audit.record({
+      organizationId: invitation.ownerOrgId,
+      actorUserId: userId,
+      actorOrgId: invitation.ownerOrgId,
+      actorRoles: [invitation.role],
+      entityType: 'Invitation',
+      entityId: invitation.id,
+      action: 'invitation.accepted',
+      summary: 'Undangan owner diterima',
+      metadata: { projectId: invitation.projectId, role: invitation.role },
+    });
     return { me: await this.buildMe(userId, invitation.ownerOrgId) };
   }
 

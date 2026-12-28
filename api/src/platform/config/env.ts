@@ -28,6 +28,8 @@ export const envSchema = z.object({
   COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
   RESEND_API_KEY: z.string().optional().default(''),
   MAIL_FROM: z.string().optional().default('Situpay <no-reply@situpay.test>'),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
+  WORKER_POLL_MS: z.coerce.number().int().min(100).max(60_000).default(1_000),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

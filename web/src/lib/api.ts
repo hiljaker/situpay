@@ -86,3 +86,41 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
 
   return payload as T;
 }
+
+export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'X-Requested-With': 'situpay-web' },
+      credentials: 'include',
+      body: formData,
+    });
+  } catch {
+    throw new ApiClientError(
+      0,
+      'NETWORK_ERROR',
+      'Tidak dapat terhubung ke server Situpay. Periksa koneksi Anda lalu coba lagi.',
+    );
+  }
+  const text = await response.text();
+  let payload: unknown = null;
+  if (text.length > 0) {
+    try {
+      payload = JSON.parse(text) as unknown;
+    } catch {
+      payload = null;
+    }
+  }
+  if (!response.ok) {
+    const envelope = (payload as ApiErrorEnvelope | null)?.error;
+    throw new ApiClientError(
+      response.status,
+      envelope?.code ?? 'HTTP_ERROR',
+      envelope?.message ?? 'Permintaan tidak dapat diproses.',
+      envelope?.details,
+      envelope?.requestId,
+    );
+  }
+  return payload as T;
+}
