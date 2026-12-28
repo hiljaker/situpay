@@ -164,6 +164,23 @@ export class WorkerService implements OnModuleDestroy {
   private async handle(job: ClaimedJobRow): Promise<void> {
     if (job.type === 'EMAIL_SEND') {
       const payload = job.payload as Record<string, unknown> | null;
+      if (payload && payload.kind === 'notification') {
+        const required = ['to', 'subject', 'title', 'body'];
+        if (required.some((field) => typeof payload[field] !== 'string')) {
+          throw new Error('Invalid EMAIL_SEND payload');
+        }
+        const result = await this.mail.sendNotification({
+          to: payload.to as string,
+          recipientName: typeof payload.recipientName === 'string' ? payload.recipientName : null,
+          subject: payload.subject as string,
+          title: payload.title as string,
+          body: payload.body as string,
+        });
+        if (result === 'failed') {
+          throw new Error('Email adapter failed');
+        }
+        return;
+      }
       const required = ['to', 'inviteUrl', 'projectName', 'contractorName', 'ownerOrgName', 'role'];
       if (!payload || required.some((field) => typeof payload[field] !== 'string')) {
         throw new Error('Invalid EMAIL_SEND payload');

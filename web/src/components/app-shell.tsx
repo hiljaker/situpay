@@ -2,7 +2,9 @@
 
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { AppBar, Box, Button, Container, Stack, Toolbar } from '@mui/material';
+import { AppBar, Badge, Box, Button, Container, Stack, Toolbar } from '@mui/material';
+import { useMe } from '@/api/hooks/use-auth';
+import { useNotifications } from '@/api/hooks/use-notifications';
 import { palette } from '@/theme/theme';
 
 type ShellVariant = 'public' | 'contractor' | 'owner';
@@ -21,6 +23,41 @@ const navByVariant: Record<ShellVariant, { href: string; label: string }[]> = {
     { href: '/portal#persetujuan', label: 'Persetujuan' },
   ],
 };
+
+function NotificationBell({ href }: { href: string }) {
+  const meQuery = useMe();
+  const notificationsQuery = useNotifications({ enabled: meQuery.isSuccess });
+  const unreadCount = notificationsQuery.data?.unreadCount ?? 0;
+  return (
+    <Badge
+      color="error"
+      badgeContent={unreadCount}
+      max={99}
+      overlap="rectangular"
+      sx={{ '& .MuiBadge-badge': { fontFamily: 'var(--font-mono)', fontSize: '0.6875rem' } }}
+    >
+      <Button
+        component={Link}
+        href={href}
+        size="small"
+        aria-label={unreadCount > 0 ? `Notifikasi, ${unreadCount} belum dibaca` : 'Notifikasi'}
+        sx={{ color: palette.ink, fontWeight: 500, gap: 0.75, minHeight: 36 }}
+      >
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6v-5a7 7 0 0 0-5.5-6.84V3a1.5 1.5 0 0 0-3 0v1.16A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z" />
+        </svg>
+        Notifikasi
+      </Button>
+    </Badge>
+  );
+}
 
 function Wordmark() {
   return (
@@ -114,7 +151,11 @@ export function AppShell({ variant, children }: { variant: ShellVariant; childre
                   Buat akun kontraktor
                 </Button>
               </Stack>
-            ) : null}
+            ) : (
+              <NotificationBell
+                href={variant === 'owner' ? '/portal/notifications' : '/notifications'}
+              />
+            )}
           </Toolbar>
         </Container>
       </AppBar>

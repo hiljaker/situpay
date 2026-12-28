@@ -89,4 +89,7 @@ export const queryKeys = {
   verify: {
     detail: (code: string) => ['verify', code] as const,
   },
+  notifications: {
+    list: () => ['notifications'] as const,
+  },
 } as const;

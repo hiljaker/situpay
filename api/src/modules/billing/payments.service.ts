@@ -3,6 +3,7 @@ import type { AllocationDirection, PaymentMethod, PaymentStatus, Prisma } from '
 import { ApiError, type ErrorDetail } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import type { AuthContext } from '../identity/auth.types';
 import type {
   CreatePaymentAllocationsDto,
@@ -64,6 +65,7 @@ export class PaymentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async list(auth: AuthContext, contractId: string): Promise<PaymentView[]> {
@@ -104,7 +106,13 @@ export class PaymentsService {
     const paymentId = await this.prisma.$transaction(async (tx) => {
       const contract = await tx.contract.findFirst({
         where: { id: contractId, contractorOrgId: auth.organizationId },
-        select: { id: true, status: true, contractorOrgId: true },
+        select: {
+          id: true,
+          status: true,
+          contractorOrgId: true,
+          number: true,
+          project: { select: { name: true } },
+        },
       });
       if (!contract) {
         throw ApiError.notFound('Kontrak tidak ditemukan');
@@ -143,6 +151,13 @@ export class PaymentsService {
           note: storedNote,
         },
         client: tx,
+      });
+      await this.notifications.notifyContractor(tx, contract.id, {
+        type: 'PAYMENT_RECORDED',
+        title: `Pembayaran ${reference} dicatat`,
+        body: `Pembayaran untuk kontrak ${contract.number} proyek ${contract.project.name} telah dicatat.`,
+        entityType: 'Payment',
+        entityId: payment.id,
       });
       return payment.id;
     });

@@ -3,6 +3,7 @@ import type { HandoverEvent, HandoverKind, HandoverStatus, Prisma } from '@prism
 import { ApiError } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import type { AuthContext } from '../identity/auth.types';
 import type { CreateHandoverEventDto, HandoverOwnerDecisionDto } from './dto/handover-events.dto';
 
@@ -37,6 +38,7 @@ export class HandoverEventsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async list(auth: AuthContext, contractId: string): Promise<HandoverEventView[]> {
@@ -74,7 +76,10 @@ export class HandoverEventsService {
       await tx.$queryRaw`
         SELECT id FROM contracts WHERE id = ${candidate.id}::uuid FOR UPDATE
       `;
-      const contract = await tx.contract.findUniqueOrThrow({ where: { id: candidate.id } });
+      const contract = await tx.contract.findUniqueOrThrow({
+        where: { id: candidate.id },
+        include: { project: { select: { name: true } } },
+      });
       if (contract.status !== 'ACTIVE') {
         throw ApiError.conflict(
           'CONTRACT_STATE_CONFLICT',
@@ -150,6 +155,13 @@ export class HandoverEventsService {
         },
         client: tx,
       });
+      await this.notifications.notifyOwner(tx, contract.id, {
+        type: 'HANDOVER_PENDING_OWNER',
+        title: `Event ${dto.kind} menunggu konfirmasi owner`,
+        body: `Event ${dto.kind} tanggal ${toDateOnly(eventDate)} untuk proyek ${contract.project.name} menunggu konfirmasi owner.`,
+        entityType: 'HandoverEvent',
+        entityId: event.id,
+      });
       return event.id;
     });
     const event = await this.prisma.handoverEvent.findUniqueOrThrow({ where: { id: eventId } });
@@ -194,7 +206,9 @@ export class HandoverEventsService {
       `;
       const event = await tx.handoverEvent.findUniqueOrThrow({
         where: { id: candidate.id },
-        include: { contract: true },
+        include: {
+          contract: { include: { project: { select: { name: true } } } },
+        },
       });
       if (event.status === 'CONFIRMED') {
         throw ApiError.conflict(
@@ -261,6 +275,13 @@ export class HandoverEventsService {
           },
           client: tx,
         });
+        await this.notifications.notifyContractor(tx, event.contractId, {
+          type: 'HANDOVER_CONFIRMED',
+          title: `Owner mengonfirmasi event ${event.kind}`,
+          body: `Event ${event.kind} tanggal ${toDateOnly(event.eventDate)} proyek ${event.contract.project.name} dikonfirmasi owner.`,
+          entityType: 'HandoverEvent',
+          entityId: event.id,
+        });
         return;
       }
       await tx.handoverEvent.update({
@@ -284,6 +305,13 @@ export class HandoverEventsService {
           comment: storedComment,
         },
         client: tx,
+      });
+      await this.notifications.notifyContractor(tx, event.contractId, {
+        type: 'HANDOVER_REJECTED',
+        title: `Owner menolak event ${event.kind}`,
+        body: `Event ${event.kind} tanggal ${toDateOnly(event.eventDate)} proyek ${event.contract.project.name} ditolak owner.`,
+        entityType: 'HandoverEvent',
+        entityId: event.id,
       });
     });
     const event = await this.prisma.handoverEvent.findUniqueOrThrow({ where: { id: eventId } });

@@ -8,6 +8,7 @@ import { ApprovalsService } from '../approvals/approvals.service';
 import type { ApprovalRequestView } from '../approvals/approvals.service';
 import { AuditService } from '../audit/audit.service';
 import { DocumentsService } from '../documents/documents.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import type { AuthContext } from '../identity/auth.types';
 import type {
   ChangeOrderLineDto,
@@ -259,6 +260,7 @@ export class ChangeOrdersService {
     private readonly sequences: NumberSequenceService,
     private readonly approvals: ApprovalsService,
     private readonly documents: DocumentsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async create(
@@ -466,7 +468,9 @@ export class ChangeOrdersService {
       const order = await tx.changeOrder.findFirst({
         where: { id: existing.id },
         include: {
-          contract: { select: { id: true, status: true } },
+          contract: {
+            select: { id: true, status: true, project: { select: { name: true } } },
+          },
           lines: { orderBy: LINE_ORDER },
         },
       });
@@ -527,6 +531,13 @@ export class ChangeOrdersService {
           editRevisionNo: order.revisionNo,
         },
         client: tx,
+      });
+      await this.notifications.notifyContractor(tx, order.contractId, {
+        type: 'CHANGE_ORDER_SUBMITTED',
+        title: `Addendum ${order.number} disubmit`,
+        body: `Addendum ${order.number} untuk proyek ${order.contract.project.name} diajukan ke approval internal.`,
+        entityType: 'ChangeOrder',
+        entityId: order.id,
       });
       return approval.id;
     });
@@ -704,7 +715,10 @@ export class ChangeOrdersService {
           `Addendum berstatus ${order.status} tidak menunggu keputusan owner`,
         );
       }
-      const contract = await tx.contract.findUniqueOrThrow({ where: { id: order.contractId } });
+      const contract = await tx.contract.findUniqueOrThrow({
+        where: { id: order.contractId },
+        include: { project: { select: { name: true } } },
+      });
       const now = new Date();
       const decisionData = {
         ownerDecidedAt: now,
@@ -727,6 +741,13 @@ export class ChangeOrdersService {
           metadata: { contractId: contract.id, comment: storedComment },
           client: tx,
         });
+        await this.notifications.notifyContractor(tx, contract.id, {
+          type: 'CHANGE_ORDER_CHANGES_REQUESTED',
+          title: `Owner meminta perubahan addendum ${order.number}`,
+          body: `Owner meminta perubahan pada addendum ${order.number} untuk proyek ${contract.project.name}.`,
+          entityType: 'ChangeOrder',
+          entityId: order.id,
+        });
         return;
       }
 
@@ -744,6 +765,13 @@ export class ChangeOrdersService {
           summary: `Owner menolak addendum ${order.number}`,
           metadata: { contractId: contract.id, comment: storedComment },
           client: tx,
+        });
+        await this.notifications.notifyContractor(tx, contract.id, {
+          type: 'CHANGE_ORDER_REJECTED',
+          title: `Addendum ${order.number} ditolak owner`,
+          body: `Owner menolak addendum ${order.number} untuk proyek ${contract.project.name}.`,
+          entityType: 'ChangeOrder',
+          entityId: order.id,
         });
         return;
       }
@@ -931,6 +959,13 @@ export class ChangeOrdersService {
         });
       }
       await this.documents.createChangeOrderDocument(tx, order.id);
+      await this.notifications.notifyContractor(tx, contract.id, {
+        type: 'CHANGE_ORDER_APPROVED',
+        title: `Addendum ${order.number} disetujui owner`,
+        body: `Addendum ${order.number} untuk proyek ${contract.project.name} disetujui owner; kontrak menjadi versi ${newVersionNo}.`,
+        entityType: 'ChangeOrder',
+        entityId: order.id,
+      });
     });
 
     const updated = await this.prisma.changeOrder.findUniqueOrThrow({

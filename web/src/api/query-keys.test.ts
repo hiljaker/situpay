@@ -43,6 +43,7 @@ describe('query keys factory', () => {
     expect(queryKeys.periods.measurements('p1')).toEqual(['measurements', 'p1']);
     expect(queryKeys.approvals.pending()).toEqual(['approvals', 'pending']);
     expect(queryKeys.verify.detail('ABCD1234')).toEqual(['verify', 'ABCD1234']);
+    expect(queryKeys.notifications.list()).toEqual(['notifications']);
     expect(queryKeys.portal.activity('contract-1')).toEqual(['portal-activity', 'contract-1']);
     expect(queryKeys.contracts.billingSummary('contract-1')).toEqual([
       'billing-summary',

@@ -9,6 +9,7 @@ import type {
 } from '../approvals/approval-handlers.registry';
 import { AuditService } from '../audit/audit.service';
 import { DocumentsService } from '../documents/documents.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class PaymentApplicationApprovalHandler implements ApprovalDomainHandler, OnModuleInit {
@@ -19,6 +20,7 @@ export class PaymentApplicationApprovalHandler implements ApprovalDomainHandler,
     private readonly audit: AuditService,
     private readonly registry: ApprovalHandlersRegistry,
     private readonly documents: DocumentsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   onModuleInit(): void {
@@ -48,6 +50,13 @@ export class PaymentApplicationApprovalHandler implements ApprovalDomainHandler,
       client: context.client,
     });
     await this.documents.createPaymentApplicationDocument(context.client, application.id);
+    await this.notifications.notifyOwner(context.client, application.contractId, {
+      type: 'PAYMENT_APPLICATION_OWNER_REVIEW',
+      title: `Pengajuan ${application.number} menunggu review owner`,
+      body: `Pengajuan ${application.number} untuk proyek ${application.contract.project.name} sudah lolos approval internal dan menunggu keputusan owner.`,
+      entityType: 'PaymentApplication',
+      entityId: application.id,
+    });
   }
 
   async onChangesRequested(context: ApprovalDecisionContext): Promise<void> {
@@ -73,6 +82,13 @@ export class PaymentApplicationApprovalHandler implements ApprovalDomainHandler,
       },
       client: context.client,
     });
+    await this.notifications.notifyContractor(context.client, application.contractId, {
+      type: 'PAYMENT_APPLICATION_CHANGES_REQUESTED',
+      title: `Perubahan diminta untuk pengajuan ${application.number}`,
+      body: `Approval internal meminta perubahan pada pengajuan ${application.number} untuk proyek ${application.contract.project.name}.`,
+      entityType: 'PaymentApplication',
+      entityId: application.id,
+    });
   }
 
   async onRejected(context: ApprovalDecisionContext): Promise<void> {
@@ -97,6 +113,13 @@ export class PaymentApplicationApprovalHandler implements ApprovalDomainHandler,
         comment: context.comment,
       },
       client: context.client,
+    });
+    await this.notifications.notifyContractor(context.client, application.contractId, {
+      type: 'PAYMENT_APPLICATION_REJECTED',
+      title: `Pengajuan ${application.number} ditolak`,
+      body: `Pengajuan ${application.number} ditolak pada approval internal proyek ${application.contract.project.name}.`,
+      entityType: 'PaymentApplication',
+      entityId: application.id,
     });
   }
 
@@ -142,6 +165,15 @@ export class PaymentApplicationApprovalHandler implements ApprovalDomainHandler,
       where: {
         id: context.request.entityId,
         contract: { contractorOrgId: context.request.organizationId },
+      },
+      include: {
+        contract: {
+          select: {
+            id: true,
+            number: true,
+            project: { select: { name: true } },
+          },
+        },
       },
     });
     if (!application) {
