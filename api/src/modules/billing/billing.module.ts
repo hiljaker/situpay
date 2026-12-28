@@ -1,17 +1,30 @@
 import { Module } from '@nestjs/common';
+import { ContractsModule } from '../contracts/contracts.module';
 import { IdentityModule } from '../identity/auth.module';
 import { TaxModule } from '../tax/tax.module';
 import { ContractPositionController } from './contract-position.controller';
 import { ContractPositionService } from './contract-position.service';
 import { MeasurementsController } from './measurements.controller';
+import { PaymentApplicationsController } from './payment-applications.controller';
+import { PaymentApplicationsService } from './payment-applications.service';
 import { MeasurementsService } from './measurements.service';
 import { PeriodsController } from './periods.controller';
 import { PeriodsService } from './periods.service';
 
 @Module({
-  imports: [IdentityModule, TaxModule],
-  controllers: [PeriodsController, MeasurementsController, ContractPositionController],
-  providers: [PeriodsService, MeasurementsService, ContractPositionService],
-  exports: [PeriodsService, MeasurementsService],
+  imports: [IdentityModule, TaxModule, ContractsModule],
+  controllers: [
+    PeriodsController,
+    MeasurementsController,
+    ContractPositionController,
+    PaymentApplicationsController,
+  ],
+  providers: [
+    PeriodsService,
+    MeasurementsService,
+    ContractPositionService,
+    PaymentApplicationsService,
+  ],
+  exports: [PeriodsService, MeasurementsService, PaymentApplicationsService],
 })
 export class BillingModule {}

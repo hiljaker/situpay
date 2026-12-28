@@ -354,6 +354,13 @@ enum AllocationDirection {
   REVERSE
 }
 
+
+enum AdjustmentCategory {
+  CORRECTION
+  PENALTY
+  OTHER
+}
+
 model Contract {
   id                      String                @id @default(uuid()) @db.Uuid
   projectId               String                @map("project_id") @db.Uuid
@@ -599,6 +606,7 @@ model PaymentApplicationRevision {
   contractVersion   ContractVersion    @relation(fields: [contractVersionId], references: [id], onDelete: Restrict)
   measurement       ProgressMeasurement @relation(fields: [measurementId], references: [id], onDelete: Restrict)
   lines             ApplicationLine[]
+  adjustments       ApplicationAdjustment[]
 
   @@unique([applicationId, revisionNo])
   @@map("payment_application_revisions")
@@ -685,6 +693,7 @@ model PaymentCertificate {
   taxRuleSet        TaxRuleSet?            @relation(fields: [taxRuleSetId], references: [id], onDelete: Restrict)
   lines             CertificateLine[]
   allocations       PaymentAllocation[]
+  referencedByAdjustments ApplicationAdjustment[] @relation("AdjustmentReferenceCertificate")
 
   @@unique([contractId, certificateNo])
   @@index([contractId, kind, issueDate])
@@ -792,4 +801,21 @@ model TaxRuleSet {
 
   @@index([effectiveFrom])
   @@map("tax_rule_sets")
+}
+
+model ApplicationAdjustment {
+  id                     String              @id @default(uuid()) @db.Uuid
+  revisionId             String              @map("revision_id") @db.Uuid
+  category               AdjustmentCategory
+  description            String              @db.VarChar(200)
+  amount                 BigInt
+  affectsInvoiceDpp      Boolean             @map("affects_invoice_dpp")
+  referenceCertificateId String?             @map("reference_certificate_id") @db.Uuid
+  metadata               Json?
+  sortOrder              Int                 @default(0) @map("sort_order")
+  revision               PaymentApplicationRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+  referenceCertificate   PaymentCertificate? @relation("AdjustmentReferenceCertificate", fields: [referenceCertificateId], references: [id], onDelete: Restrict)
+
+  @@index([revisionId])
+  @@map("application_adjustments")
 }
