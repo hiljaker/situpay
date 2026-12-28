@@ -40,6 +40,7 @@ import {
   type ApplicationDraftLineInput,
 } from '@/api/hooks/use-payment-applications';
 import { ApiClientError } from '@/lib/api';
+import { DocumentList } from '@/components/document-list';
 import { describeApiDetails as describeDetails } from '@/lib/api-details';
 import { formatBasisPoints, formatNumber, formatRupiah } from '@/lib/format';
 import { bpToPercentInput, percentInputToBp } from '@/lib/policy';
@@ -1117,6 +1118,8 @@ export default function PaymentApplicationPage() {
             </Stack>
           ) : null}
         </Paper>
+
+        <DocumentList entityType="PaymentApplication" entityId={applicationId} />
       </Stack>
 
       <Dialog

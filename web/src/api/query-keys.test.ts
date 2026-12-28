@@ -42,5 +42,10 @@ describe('query keys factory', () => {
     expect(queryKeys.contracts.handoverEvents('c1')).toEqual(['handover-events', 'c1']);
     expect(queryKeys.periods.measurements('p1')).toEqual(['measurements', 'p1']);
     expect(queryKeys.approvals.pending()).toEqual(['approvals', 'pending']);
+    expect(queryKeys.documents.list('PaymentCertificate', 'cert-1')).toEqual([
+      'documents',
+      'PaymentCertificate',
+      'cert-1',
+    ]);
   });
 });

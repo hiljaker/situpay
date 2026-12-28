@@ -63,10 +63,14 @@ export interface CertificateAdjustment {
 
 export interface CertificateDocument {
   id: string;
-  type: string;
+  documentType: string;
+  documentNumber: string;
+  revision: number;
   status: string;
-  fileName?: string | null;
-  url?: string | null;
+  verificationCode: string;
+  createdAt: string;
+  readyAt: string | null;
+  downloadUrl: string;
 }
 
 export interface Certificate {

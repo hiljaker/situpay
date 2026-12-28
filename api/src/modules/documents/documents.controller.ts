@@ -1,4 +1,5 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import { CurrentAuth } from '../identity/current-auth.decorator';
 import type { AuthContext } from '../identity/auth.types';
 import { Roles } from '../identity/roles.decorator';
@@ -29,5 +30,27 @@ export class DocumentsController {
     @Query() query: ListDocumentsQueryDto,
   ): Promise<DocumentView[]> {
     return this.documents.listForEntity(auth, query);
+  }
+
+  @Get('documents/:documentId')
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles(...DOCUMENT_READ_ROLES)
+  get(
+    @CurrentAuth() auth: AuthContext,
+    @Param('documentId', ParseUUIDPipe) documentId: string,
+  ): Promise<DocumentView> {
+    return this.documents.getById(auth, documentId);
+  }
+
+  @Get('documents/:documentId/download')
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles(...DOCUMENT_READ_ROLES)
+  async download(
+    @CurrentAuth() auth: AuthContext,
+    @Param('documentId', ParseUUIDPipe) documentId: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const url = await this.documents.getDownloadUrl(auth, documentId);
+    res.redirect(302, url);
   }
 }

@@ -1461,6 +1461,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/documents/{documentId}:
+    get:
+      tags: [Documents]
+      operationId: getDocument
+      description: Detail metadata dokumen (status, hash, verification code, URL verifikasi & unduhan). Otorisasi mengikuti entitas sumber; owner hanya entitas proyeknya yang terkirim/terbit.
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+      responses:
+        '200':
+          description: Detail dokumen
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/documents/{documentId}/download:
+    get:
+      tags: [Documents]
+      operationId: downloadDocument
+      description: Mengunduh dokumen READY melalui redirect 302 ke signed URL object storage (TTL ≤ 5 menit). Dokumen PENDING/FAILED ditolak 409 DOCUMENT_NOT_READY.
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+      responses:
+        '302':
+          description: Redirect ke signed URL berumur pendek
+          headers:
+            Location:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: DOCUMENT_NOT_READY (dokumen belum READY)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/documents:
     get:
       tags: [Documents]
@@ -2949,6 +2993,13 @@ components:
         format: uuid
     ItemId:
       name: itemId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    DocumentId:
+      name: documentId
       in: path
       required: true
       schema:
@@ -5044,6 +5095,30 @@ components:
           type: array
           items:
             type: object
-            additionalProperties: true
+            required:
+              [id, documentType, documentNumber, revision, status, verificationCode, downloadUrl]
+            properties:
+              id:
+                type: string
+                format: uuid
+              documentType:
+                type: string
+              documentNumber:
+                type: string
+              revision:
+                type: integer
+              status:
+                type: string
+                enum: [PENDING, READY, FAILED]
+              verificationCode:
+                type: string
+              downloadUrl:
+                type: string
+              createdAt:
+                type: string
+                format: date-time
+              readyAt:
+                type: [string, 'null']
+                format: date-time
 security:
   - cookieAuth: []

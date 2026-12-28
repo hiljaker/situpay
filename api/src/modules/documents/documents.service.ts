@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Document, DocumentStatus, DocumentType, Prisma } from '@prisma/client';
 import { ApiError } from '../../platform/http/api-error';
+import { OBJECT_STORAGE, type ObjectStorage } from '../../platform/storage/object-storage';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import type { AuthContext } from '../identity/auth.types';
 import { snapshotSha256 } from './canonical-json';
@@ -88,6 +89,7 @@ export class DocumentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    @Inject(OBJECT_STORAGE) private readonly storage: ObjectStorage,
   ) {}
 
   private webUrl(): string {
@@ -106,6 +108,50 @@ export class DocumentsService {
       ],
     });
     return documents.map((document) => this.toView(document));
+  }
+
+  async getById(auth: AuthContext, documentId: string): Promise<DocumentView> {
+    const document = await this.prisma.document.findUnique({ where: { id: documentId } });
+    if (!document) {
+      throw ApiError.notFound('Dokumen tidak ditemukan');
+    }
+    await this.assertEntityVisible(
+      auth,
+      this.requireEntityType(document.entityType),
+      document.entityId,
+    );
+    return this.toView(document);
+  }
+
+  async getDownloadUrl(auth: AuthContext, documentId: string): Promise<string> {
+    const document = await this.prisma.document.findUnique({ where: { id: documentId } });
+    if (!document) {
+      throw ApiError.notFound('Dokumen tidak ditemukan');
+    }
+    await this.assertEntityVisible(
+      auth,
+      this.requireEntityType(document.entityType),
+      document.entityId,
+    );
+    if (document.status !== 'READY' || !document.storageKey) {
+      throw ApiError.conflict(
+        'DOCUMENT_NOT_READY',
+        `Dokumen berstatus ${document.status} belum dapat diunduh`,
+        [{ field: 'status', reason: 'not_ready', status: document.status }],
+      );
+    }
+    return this.storage.getSignedUrl(document.storageKey, 300);
+  }
+
+  private requireEntityType(entityType: string): ListDocumentsQueryDto['entityType'] {
+    if (
+      entityType === 'PaymentApplication' ||
+      entityType === 'PaymentCertificate' ||
+      entityType === 'ChangeOrder'
+    ) {
+      return entityType;
+    }
+    throw ApiError.notFound('Dokumen tidak ditemukan');
   }
 
   async createPaymentApplicationDocument(tx: Tx, applicationId: string): Promise<Document> {

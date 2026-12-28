@@ -486,7 +486,21 @@ describe('Certificate atomic issuance, API & immutability (e2e)', () => {
       netPayable: 469_031_250,
       ppnRateBp: 1200,
       taxRuleSet: expect.objectContaining({ code: 'ID_2026_V1' }),
-      documents: [],
+      documents: [
+        expect.objectContaining({
+          documentType: 'PAYMENT_CERTIFICATE',
+          documentNumber: `PC-${ctx.contractNumber}-1`,
+          revision: 1,
+          status: 'PENDING',
+          downloadUrl: expect.stringMatching(/^\/api\/v1\/documents\/.+\/download$/),
+        }),
+        expect.objectContaining({
+          documentType: 'INVOICE',
+          documentNumber: `INV-${ctx.contractNumber}-1`,
+          revision: 1,
+          status: 'PENDING',
+        }),
+      ],
     });
     expect(list.body[0].adjustments).toEqual([
       expect.objectContaining({
@@ -949,7 +963,20 @@ describe('Certificate atomic issuance, API & immutability (e2e)', () => {
       certifiedByUserId: null,
       issuedByUserId: ctx.fin.userId,
       lines: [],
-      documents: [],
+      documents: [
+        expect.objectContaining({
+          documentType: 'RETENTION_RELEASE_CERTIFICATE',
+          documentNumber: `PC-${ctx.contractNumber}-2`,
+          revision: 1,
+          status: 'PENDING',
+        }),
+        expect.objectContaining({
+          documentType: 'RETENTION_RELEASE_INVOICE',
+          documentNumber: `INV-${ctx.contractNumber}-2`,
+          revision: 1,
+          status: 'PENDING',
+        }),
+      ],
       taxRuleSet: expect.objectContaining({ code: 'ID_2026_V1' }),
     });
     const phoCertificateId = phoRelease.body.id as string;
