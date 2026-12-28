@@ -179,6 +179,7 @@ describe('Auth & session (e2e)', () => {
       .set(WEB_HEADERS)
       .send({ email: payload.email, password: 'wrong-password' });
     expect(blocked.status).toBe(429);
+    expect(blocked.headers['retry-after']).toBe('60');
     expect(blocked.body.error.code).toBe('RATE_LIMITED');
   });
 

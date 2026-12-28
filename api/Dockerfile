@@ -1,5 +1,10 @@
 FROM node:24-bookworm-slim AS runtime
 
+# Prisma membutuhkan OpenSSL terdeteksi untuk memilih engine yang tepat.
+RUN apt-get update -y \
+  && apt-get install -y --no-install-recommends openssl ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
 RUN npm install -g pnpm@10.14.0
 
 WORKDIR /app

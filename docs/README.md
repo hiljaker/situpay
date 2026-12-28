@@ -4,7 +4,7 @@ Situpay adalah **construction progress billing & financial operations** untuk ko
 
 > **Database menyimpan fakta kontrak, pengukuran, dan keputusan. Billing Engine murni menghitung konsekuensi tagihan. Dokumen terbit adalah snapshot immutable; koreksi lewat revisi dan adjustment, bukan edit.**
 
-> **Status keseluruhan:** perancangan v0.1 selesai (draft, 2026-12-28). **Implementasi belum dimulai.** Semua angka "hasil" di dokumen masih `TBD`/`Rencana`; case study tidak boleh diisi sebelum diukur.
+> **Status keseluruhan:** implementasi v1 selesai (Sprint 1–11, 2026-12-28) dan terverifikasi; hasil terukur ada di `17-case-study.md`, `18-security-report.md`, `19-performance-report.md`, dan `15-acceptance.md`. Live: web `https://situpay.vercel.app`, API `https://situpayapi-production.up.railway.app`.
 
 ## Urutan baca
 
@@ -19,7 +19,7 @@ Situpay adalah **construction progress billing & financial operations** untuk ko
 9. [BRD](08-brd.md) · [PRD](09-prd.md) · [SRS](10-srs.md)
 10. [Arsitektur](11-architecture.md) · [Data model](12-data-model.md) · [API](13-api.md)
 11. [Test strategy](14-test-strategy.md) · [Acceptance](15-acceptance.md) · [Runbook](16-runbook.md)
-12. [Case study](17-case-study.md) · [ADR](adr/) · [Referensi](99-references.md)
+12. [Case study](17-case-study.md) · [Security report](18-security-report.md) · [Performance report](19-performance-report.md) · [ADR](adr/) · [Referensi](99-references.md)
 
 ## Status dokumen
 
@@ -40,9 +40,11 @@ Situpay adalah **construction progress billing & financial operations** untuk ko
 | `12-data-model.md` | ERD, tabel, constraint, invariant | draft |
 | `13-api.md` | Konvensi & daftar endpoint + error code | draft |
 | `14-test-strategy.md` | Golden cases, property, integrasi, E2E, CI gates | draft |
-| `15-acceptance.md` | Traceability & skenario acceptance (semua Rencana) | draft |
-| `16-runbook.md` | Lokal, deploy, rollback, insiden | draft |
-| `17-case-study.md` | Kerangka case study; belum ada hasil | draft |
+| `15-acceptance.md` | Traceability & skenario acceptance | terverifikasi v1 |
+| `16-runbook.md` | Lokal, deploy produksi, rollback, insiden, keterbatasan | terverifikasi v1 |
+| `17-case-study.md` | Case study dengan hasil terukur & pembelajaran | final v1 |
+| `18-security-report.md` | Bukti & hasil security test suite | terverifikasi Sprint 11 |
+| `19-performance-report.md` | Hasil benchmark engine/PDF, load test, bundle web | terverifikasi Sprint 11 |
 | `99-references.md` | Sumber regulasi, standar, kompetitor, teknis | draft |
 | `adr/` | Keputusan teknis (0001–0013) | accepted |
 

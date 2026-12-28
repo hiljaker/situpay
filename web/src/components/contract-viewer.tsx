@@ -562,7 +562,11 @@ export function ContractViewer({
               </Alert>
             ) : null}
             {sovQuery.data ? (
-              <TableContainer>
+              <TableContainer
+                tabIndex={0}
+                role="region"
+                aria-label={`Tabel SOV versi ${selectedVersion.versionNo}`}
+              >
                 <Table size="small" aria-label={`SOV versi ${selectedVersion.versionNo}`}>
                   <TableHead>
                     <TableRow>

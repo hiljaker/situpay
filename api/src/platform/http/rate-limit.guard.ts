@@ -1,6 +1,6 @@
 import { type CanActivate, type ExecutionContext, Injectable, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { ApiError } from './api-error';
 import { RateLimitService } from './rate-limit.service';
 
@@ -35,6 +35,8 @@ export class RateLimitGuard implements CanActivate {
     const key = `${options.bucket}:${request.ip ?? 'unknown'}:${email}`;
 
     if (!this.rateLimit.consume(key, options.limit, options.windowMs)) {
+      const response = context.switchToHttp().getResponse<Response>();
+      response.setHeader('Retry-After', String(Math.ceil(options.windowMs / 1000)));
       throw new ApiError(
         429,
         'RATE_LIMITED',

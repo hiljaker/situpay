@@ -6,12 +6,12 @@
 
 ## Status
 
-Perancangan v0.1 selesai (2026-12-28). Implementasi berjalan per sprint di Jira **STP**:
+Selesai & terverifikasi (v1, 2026-12-28) — 11 sprint di Jira **STP**:
 
-- **Sprint 1 — Fondasi, Auth & Akses** (sedang dikerjakan): monorepo NestJS 11 + Next.js 16, Docker Compose (PostgreSQL 16 + S3Mock), Prisma baseline, auth/session, organisasi/RBAC, undangan owner, OpenAPI, CI.
-- Sprint 2–11 masih di backlog.
-
-Metrik hasil di `docs/17-case-study.md` tetap `TBD` sampai diukur.
+- **Live demo**: web [situpay.vercel.app](https://situpay.vercel.app) · API [situpayapi-production.up.railway.app](https://situpayapi-production.up.railway.app) (`/healthz`, `/readyz`)
+- **Deploy**: Vercel (web) + Railway (API & worker, Docker `api/Dockerfile`) + Neon PostgreSQL + Cloudflare R2 (dokumen privat, signed URL ≤ 5 menit)
+- **Bukti**: `docs/17-case-study.md` (hasil terukur), `docs/18-security-report.md`, `docs/19-performance-report.md`, `docs/15-acceptance.md`
+- **Hasil utama**: unit API 60 + web 25 lulus; integration 40 suite / 120 test lulus; Playwright + axe 7 test lulus (0 critical/serious); engine 5.000 item p95 1,3 ms; PDF 500 baris p95 69 ms; load test 50 koneksi × 60 s 0 error (baca p99 187 ms, tulis p99 450 ms); smoke produksi certify → worker → R2 → verifikasi publik lulus.
 
 ## Menjalankan lokal
 
@@ -55,22 +55,32 @@ Perintah verifikasi:
 
 ```bash
 pnpm format:check && pnpm lint && pnpm typecheck
-pnpm test:unit                          # unit API + test web (Vitest)
-pnpm test:integration                   # butuh PostgreSQL test (Docker) — membuat/migrasi DB situpay_test
+pnpm test:unit                          # unit API (Jest, 60 test) + test web (Vitest, 25 test)
+pnpm test:integration                   # butuh PostgreSQL test (Docker) — 40 suite / 120 test
+pnpm test:security                      # suite keamanan (IDOR, CSRF, rate limit, sesi, verifikasi publik)
+pnpm test:browser                       # Playwright E2E + axe (butuh API, worker, web hidup + DB ter-seed)
 pnpm openapi:lint                       # validasi api/openapi.yaml + cek cakupan operasi
+pnpm benchmark                          # benchmark engine 5.000 item & PDF 500 baris
+pnpm test:load                          # load test autocannon (API hidup + seed; env LOAD_BASE_URL/LOAD_WEB_ORIGIN)
+pnpm --filter @situpay/web build && pnpm measure:bundle
+pnpm smoke                              # smoke read-only API + web (env SMOKE_API_URL/SMOKE_WEB_URL)
 pnpm build
 ```
 
-CI (`.github/workflows/ci.yml`) menjalankan tiga job: **quality** (format, lint, typecheck, unit, OpenAPI, build), **integration** (PostgreSQL service + Prisma migrate deploy + Jest integration), dan **security** (gitleaks + `pnpm audit --audit-level high`).
+CI (`.github/workflows/ci.yml`) menjalankan empat job: **quality** (format, lint, typecheck, unit, OpenAPI, build), **integration** (PostgreSQL service + Prisma migrate deploy + Jest integration), **browser** (PostgreSQL + seed + API + worker + web + Playwright/axe), dan **security** (gitleaks + `pnpm audit --audit-level high`).
 
-## Yang akan dibangun (v1)
+Catatan operasional: Prisma dipin **6.19.3** — selalu panggil CLI lewat `pnpm --filter @situpay/api exec prisma ...`, jangan `npx prisma` (Prisma 7 menolak `url` di `schema.prisma`). Migrasi Neon memakai direct URL; `seed:reset` ditolak saat `NODE_ENV=production`.
+
+## Cakupan v1
 
 - Kontrak & SOV/BOQ berversi (harga satuan + lump-sum berbobot, impor CSV/XLSX), kebijakan kontrak policy-driven (preset Swasta & Pemerintah), addendum dengan cap variasi.
 - Periode termin & pengukuran progres kumulatif; payment application berversi; approval internal PM → Finance (four-eyes); **sertifikasi owner lintas tenant** per item.
 - Billing engine deterministik: DP recovery proporsional/FIDIC, retensi berplafon, adjustment, PPN/PPh berversi, net payable, guard anti-overbilling.
-- Ledger DP & retensi append-only, pelepasan retensi lewat PHO/FHO, pembayaran & alokasi, AR aging.
-- Dokumen immutable (snapshot + SHA-256 + QR verifikasi publik), PDF async via worker.
-- Audit trail append-only, notifikasi in-app, seed demo deterministik.
+- Ledger DP & retensi append-only, pelepasan retensi lewat PHO/FHO, pembayaran & alokasi, AR aging, laporan ringkasan/underbilling + CSV, dashboard exception-first.
+- Dokumen immutable (snapshot + SHA-256 + QR verifikasi publik), PDF async via worker ke object storage, revisi dokumen berversi.
+- Portal owner (ringkasan, antrean review, aktivitas owner-safe), notifikasi in-app + email Resend opsional, audit trail append-only, seed demo deterministik.
+
+Keterbatasan yang diketahui ada di `docs/17-case-study.md` §8 dan `docs/16-runbook.md` §11.
 
 ## Stack
 
@@ -89,7 +99,7 @@ Mulai dari [`docs/README.md`](docs/README.md).
 - Domain: [Kontrak & SOV](docs/02-domain-kontrak-sov.md) · [Progres & periode](docs/03-domain-progress-valuasi.md) · [Billing & sertifikasi](docs/04-domain-billing-sertifikasi.md) · [DP, retensi, pembayaran](docs/05-domain-dp-retensi-pembayaran.md) · [Akses, dokumen, portal](docs/06-domain-approval-dokumen-portal.md)
 - [Decision log](docs/07-decision-log.md) · [BRD](docs/08-brd.md) · [PRD](docs/09-prd.md) · [SRS](docs/10-srs.md)
 - [Arsitektur](docs/11-architecture.md) · [Data model](docs/12-data-model.md) · [API](docs/13-api.md)
-- [Test strategy](docs/14-test-strategy.md) · [Acceptance](docs/15-acceptance.md) · [Runbook](docs/16-runbook.md) · [Case study](docs/17-case-study.md) · [Referensi](docs/99-references.md) · [ADR](docs/adr/)
+- [Test strategy](docs/14-test-strategy.md) · [Acceptance](docs/15-acceptance.md) · [Runbook](docs/16-runbook.md) · [Case study](docs/17-case-study.md) · [Security report](docs/18-security-report.md) · [Performance report](docs/19-performance-report.md) · [Referensi](docs/99-references.md) · [ADR](docs/adr/)
 
 ## Backlog
 
