@@ -2,12 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { InvitationStatus, OrganizationType, OrgRole, Prisma } from '@prisma/client';
 import { ApiError } from '../../platform/http/api-error';
-import { MailService } from '../../platform/mail/mail.service';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { PasswordService } from '../../platform/security/password.service';
 import { generateOpaqueToken, sha256Hex } from '../../platform/security/token';
 import type { AuthContext, MeResponse } from '../identity/auth.types';
+import { JobQueueService } from '../jobs/job-queue.service';
 import type { CreateInvitationDto } from './dto/invitations.dto';
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -37,7 +37,7 @@ export class InvitationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
-    private readonly mail: MailService,
+    private readonly jobs: JobQueueService,
     private readonly passwords: PasswordService,
     private readonly audit: AuditService,
   ) {}
@@ -116,7 +116,7 @@ export class InvitationsService {
     const webUrl = this.config.get('WEB_URL') ?? 'http://localhost:3000';
     const inviteUrl = `${webUrl}/invite/${token}`;
 
-    await this.mail.sendInvitation({
+    await this.jobs.enqueue('EMAIL_SEND', {
       to: email,
       inviteUrl,
       projectName: project.name,

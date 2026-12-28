@@ -9,7 +9,7 @@ describe('Prisma baseline & audit append-only', () => {
 
   afterAll(async () => {
     await prisma.$executeRawUnsafe(
-      'TRUNCATE audit_events, project_owner_access, invitations, projects, memberships, sessions, users, organizations RESTART IDENTITY CASCADE',
+      'TRUNCATE audit_events, idempotency_keys, jobs, project_owner_access, invitations, projects, memberships, sessions, users, organizations RESTART IDENTITY CASCADE',
     );
     await prisma.$disconnect();
   });
