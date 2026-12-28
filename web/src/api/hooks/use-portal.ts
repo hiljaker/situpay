@@ -45,6 +45,30 @@ export interface PendingHandoverItem {
   contractTitle: string;
 }
 
+export interface PortalActivityItem {
+  id: string;
+  occurredAt: string;
+  action: string;
+  summary: string;
+  entityType: string;
+  entityId: string;
+  contractId: string;
+  contractNumber: string;
+}
+
+export function usePortalActivity(options?: { enabled?: boolean; contractId?: string }) {
+  const contractId = options?.contractId ?? '';
+  return useQuery({
+    queryKey: queryKeys.portal.activity(contractId),
+    queryFn: () =>
+      apiFetch<PortalActivityItem[]>(
+        `/api/v1/portal/activity${contractId ? `?contractId=${encodeURIComponent(contractId)}` : ''}`,
+      ),
+    enabled: options?.enabled ?? true,
+    retry: false,
+  });
+}
+
 type ProjectSubscriptionOptions = { enabled?: boolean };
 
 function projectIdsKey(projects: ProjectView[] | undefined): string {

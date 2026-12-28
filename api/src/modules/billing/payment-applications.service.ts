@@ -18,6 +18,7 @@ import { ApprovalsService } from '../approvals/approvals.service';
 import type { ApprovalRequestView } from '../approvals/approvals.service';
 import { AuditService } from '../audit/audit.service';
 import { DocumentsService } from '../documents/documents.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { NumberSequenceService } from '../contracts/number-sequence.service';
 import type { AuthContext } from '../identity/auth.types';
 import { TaxRuleSetsService } from '../tax/tax-rule-sets.service';
@@ -281,6 +282,7 @@ export class PaymentApplicationsService {
     private readonly taxRuleSets: TaxRuleSetsService,
     private readonly approvals: ApprovalsService,
     private readonly documents: DocumentsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async createDraft(auth: AuthContext, periodId: string): Promise<PaymentApplicationView> {
@@ -1048,7 +1050,9 @@ export class PaymentApplicationsService {
       }
       const application = await tx.paymentApplication.findUniqueOrThrow({
         where: { id: existing.id },
-        include: { contract: true },
+        include: {
+          contract: { include: { project: { select: { name: true } } } },
+        },
       });
       if (application.status !== 'DRAFT') {
         throw ApiError.conflict(
@@ -1123,6 +1127,13 @@ export class PaymentApplicationsService {
           adjustmentCount: revision.adjustments.length,
         },
         client: tx,
+      });
+      await this.notifications.notifyContractor(tx, application.contractId, {
+        type: 'PAYMENT_APPLICATION_SUBMITTED',
+        title: `Pengajuan ${application.number} disubmit`,
+        body: `Pengajuan ${application.number} revisi ${revision.revisionNo} untuk proyek ${application.contract.project.name} menunggu approval internal.`,
+        entityType: 'PaymentApplication',
+        entityId: application.id,
       });
       return approval.id;
     });
@@ -1497,7 +1508,10 @@ export class PaymentApplicationsService {
       `;
       const application = await tx.paymentApplication.findUniqueOrThrow({
         where: { id: candidate.id },
-        include: { contract: true, period: true },
+        include: {
+          contract: { include: { project: { select: { name: true } } } },
+          period: true,
+        },
       });
       if (application.status !== 'OWNER_REVIEW') {
         throw ApiError.conflict(
@@ -1550,6 +1564,13 @@ export class PaymentApplicationsService {
           },
           client: tx,
         });
+        await this.notifications.notifyContractor(tx, application.contractId, {
+          type: 'PAYMENT_APPLICATION_CHANGES_REQUESTED',
+          title: `Owner meminta perubahan pengajuan ${application.number}`,
+          body: `Owner meminta perubahan pada pengajuan ${application.number} untuk proyek ${application.contract.project.name}.`,
+          entityType: 'PaymentApplication',
+          entityId: application.id,
+        });
         return;
       }
 
@@ -1579,6 +1600,13 @@ export class PaymentApplicationsService {
             comment: storedComment,
           },
           client: tx,
+        });
+        await this.notifications.notifyContractor(tx, application.contractId, {
+          type: 'PAYMENT_APPLICATION_REJECTED',
+          title: `Pengajuan ${application.number} ditolak owner`,
+          body: `Owner menolak pengajuan ${application.number} untuk proyek ${application.contract.project.name}.`,
+          entityType: 'PaymentApplication',
+          entityId: application.id,
         });
         return;
       }
@@ -2073,6 +2101,13 @@ export class PaymentApplicationsService {
         client: tx,
       });
       await this.documents.createCertificateDocuments(tx, certificate.id);
+      await this.notifications.notifyContractor(tx, application.contractId, {
+        type: 'CERTIFICATE_ISSUED',
+        title: `Sertifikat ${certificateNo} diterbitkan`,
+        body: `Pengajuan ${application.number} proyek ${application.contract.project.name} disertifikasi owner; sertifikat ${certificateNo} / invoice ${invoiceNo} diterbitkan.`,
+        entityType: 'PaymentCertificate',
+        entityId: certificate.id,
+      });
     });
 
     return this.viewById(applicationId);

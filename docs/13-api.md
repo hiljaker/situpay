@@ -222,6 +222,7 @@ Respons `CERTIFY` memuat ringkasan sertifikat: `certificateId`, `certificateNo`,
 | Method | Path | Role | Catatan |
 | --- | --- | --- | --- |
 | GET | `/dashboard` | contractor roles | antrean & peringatan (approval, stale, overdue, PHO/FHO, draft) |
+| GET | `/portal/activity?contractId=&limit=` | OR, OV | riwayat aktivitas proyek yang terkirim/terbit untuk owner (tanpa draft/internal) |
 | GET | `/contracts/{id}/reports/underbilling` | CA, QS, PM, FIN | per item; `?format=csv` untuk ekspor |
 | GET | `/contracts/{id}/reports/summary?format=csv` | CA, QS, PM, FIN | ekspor CSV ringkasan |
 

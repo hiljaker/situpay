@@ -264,7 +264,7 @@ Receivables & aging tidak punya tabel (turunan query dari `payment_certificates`
 
 ### notifications
 
-- `id`, `user_id`, `organization_id`, `type`, `title`, `body`, `entity_type`, `entity_id`, `read_at` NULL, `created_at`; INDEX(`user_id`,`read_at`).
+- `id`, `user_id`, `organization_id`, `type` ENUM(14 event notifikasi), `title`, `body`, `entity_type`, `entity_id`, `contract_id` NULL, `read_at` NULL, `created_at`; INDEX(`user_id`,`read_at`), (`user_id`,`organization_id`,`created_at`). Notifikasi + job `EMAIL_SEND` (`kind=notification`) dibuat dalam transaksi aksi terkait; email Resend opsional.
 
 ### tax_rule_sets
 

@@ -8,6 +8,7 @@ import type {
   ApprovalEntitySummary,
 } from '../approvals/approval-handlers.registry';
 import { AuditService } from '../audit/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class ChangeOrderApprovalHandler implements ApprovalDomainHandler, OnModuleInit {
@@ -17,6 +18,7 @@ export class ChangeOrderApprovalHandler implements ApprovalDomainHandler, OnModu
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly registry: ApprovalHandlersRegistry,
+    private readonly notifications: NotificationsService,
   ) {}
 
   onModuleInit(): void {
@@ -42,6 +44,13 @@ export class ChangeOrderApprovalHandler implements ApprovalDomainHandler, OnModu
       },
       client: context.client,
     });
+    await this.notifications.notifyOwner(context.client, order.contractId, {
+      type: 'CHANGE_ORDER_OWNER_REVIEW',
+      title: `Addendum ${order.number} menunggu keputusan owner`,
+      body: `Addendum ${order.number} untuk proyek ${order.contract.project.name} sudah lolos approval internal dan menunggu keputusan owner.`,
+      entityType: 'ChangeOrder',
+      entityId: order.id,
+    });
   }
 
   async onChangesRequested(context: ApprovalDecisionContext): Promise<void> {
@@ -64,6 +73,13 @@ export class ChangeOrderApprovalHandler implements ApprovalDomainHandler, OnModu
       },
       client: context.client,
     });
+    await this.notifications.notifyContractor(context.client, order.contractId, {
+      type: 'CHANGE_ORDER_CHANGES_REQUESTED',
+      title: `Perubahan diminta untuk addendum ${order.number}`,
+      body: `Approval internal meminta perubahan pada addendum ${order.number} untuk proyek ${order.contract.project.name}.`,
+      entityType: 'ChangeOrder',
+      entityId: order.id,
+    });
   }
 
   async onRejected(context: ApprovalDecisionContext): Promise<void> {
@@ -85,6 +101,13 @@ export class ChangeOrderApprovalHandler implements ApprovalDomainHandler, OnModu
         comment: context.comment,
       },
       client: context.client,
+    });
+    await this.notifications.notifyContractor(context.client, order.contractId, {
+      type: 'CHANGE_ORDER_REJECTED',
+      title: `Addendum ${order.number} ditolak`,
+      body: `Addendum ${order.number} ditolak pada approval internal proyek ${order.contract.project.name}.`,
+      entityType: 'ChangeOrder',
+      entityId: order.id,
     });
   }
 
@@ -129,6 +152,14 @@ export class ChangeOrderApprovalHandler implements ApprovalDomainHandler, OnModu
       where: {
         id: context.request.entityId,
         contract: { contractorOrgId: context.request.organizationId },
+      },
+      include: {
+        contract: {
+          select: {
+            id: true,
+            project: { select: { name: true } },
+          },
+        },
       },
     });
     if (!order) {

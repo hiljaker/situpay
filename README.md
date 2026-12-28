@@ -23,8 +23,33 @@ pnpm install
 docker compose up -d postgres s3mock   # PostgreSQL :54320 dan S3Mock :9010 (port dapat diubah di .env)
 pnpm --filter @situpay/api prisma:generate
 pnpm --filter @situpay/api prisma:migrate
+pnpm --filter @situpay/api seed         # data demo deterministik (sintetis)
 pnpm dev                                # API :8080 + web :3000
 ```
+
+### Data demo (sintetis)
+
+Seed demo membuat 1 organisasi kontraktor, 2 organisasi owner, proyek swasta & pemerintah
+masing-masing dengan SOV, periode, pengukuran, pengajuan, sertifikat, pembayaran, dan event PHO.
+ID, nomor, dan angka bersifat tetap (deterministik) dan seluruh data sintetis memakai domain `.test`.
+
+```bash
+pnpm --filter @situpay/api seed         # idempotent: dilewati bila data demo sudah ada
+pnpm --filter @situpay/api seed:reset   # kosongkan seluruh tabel lalu seed ulang (ditolak di production)
+```
+
+Semua akun demo memakai kata sandi `SitupayDemo123!` — hanya untuk data sintetis, jangan dipakai di produksi.
+
+| Email | Role | Organisasi |
+| --- | --- | --- |
+| `admin@situpay.test` | Contractor Admin | PT Situpay Konstruksi (sintetis) |
+| `qs@situpay.test` | QS Engineer | PT Situpay Konstruksi (sintetis) |
+| `pm@situpay.test` | Project Manager | PT Situpay Konstruksi (sintetis) |
+| `finance@situpay.test` | Finance AR | PT Situpay Konstruksi (sintetis) |
+| `owner.reviewer@klien.test` | Owner Reviewer | PT Klien Swasta Nusantara (sintetis) |
+| `owner.viewer@klien.test` | Owner Viewer | PT Klien Swasta Nusantara (sintetis) |
+| `owner.reviewer@pemerintah.test` | Owner Reviewer | Kementerian Pekerjaan Sintetis |
+| `owner.viewer@pemerintah.test` | Owner Viewer | Kementerian Pekerjaan Sintetis |
 
 Perintah verifikasi:
 

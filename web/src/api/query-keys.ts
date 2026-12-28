@@ -17,6 +17,7 @@ export const queryKeys = {
     ownerList: () => ['owner-projects'] as const,
   },
   portal: {
+    activity: (contractId: string) => ['portal-activity', contractId] as const,
     pendingAddenda: (projectIds: string) => ['portal-pending-addenda', projectIds] as const,
     pendingAddendaAll: () => ['portal-pending-addenda'] as const,
     pendingApplications: (projectIds: string) =>
@@ -43,6 +44,7 @@ export const queryKeys = {
     advanceLedger: (contractId: string) => ['advance-ledger', contractId] as const,
     handoverEvents: (contractId: string) => ['handover-events', contractId] as const,
     certificates: (contractId: string) => ['certificates', contractId] as const,
+    billingSummary: (contractId: string) => ['billing-summary', contractId] as const,
   },
   policyPresets: {
     list: () => ['policy-presets'] as const,
@@ -86,5 +88,8 @@ export const queryKeys = {
   },
   verify: {
     detail: (code: string) => ['verify', code] as const,
+  },
+  notifications: {
+    list: () => ['notifications'] as const,
   },
 } as const;

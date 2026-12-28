@@ -13,6 +13,8 @@
     "prisma:generate": "node scripts/prisma-cli.mjs generate",
     "prisma:migrate": "node scripts/prisma-cli.mjs migrate deploy",
     "prisma:dev": "node scripts/prisma-cli.mjs migrate dev",
+    "seed": "ts-node --project tsconfig.json prisma/seed.ts",
+    "seed:reset": "ts-node --project tsconfig.json prisma/seed.ts --reset",
     "start:prod": "node dist/main.js",
     "start:worker": "node dist/worker.js",
     "dev:worker": "ts-node --project tsconfig.json src/worker.ts"

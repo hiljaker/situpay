@@ -20,6 +20,8 @@ tags:
   - name: Audit
   - name: Projects
   - name: Contracts
+  - name: Portal
+  - name: Notifications
 paths:
   /healthz:
     get:
@@ -441,6 +443,124 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/notifications:
+    get:
+      tags: [Notifications]
+      operationId: listNotifications
+      description: Daftar notifikasi in-app milik pengguna pada organisasi aktif beserta jumlah belum dibaca. Tidak mencakup notifikasi organisasi lain.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: unreadOnly
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ['true', 'false']
+      responses:
+        '200':
+          description: Daftar notifikasi & unread count
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/notifications/read-all:
+    post:
+      tags: [Notifications]
+      operationId: markAllNotificationsRead
+      description: Menandai semua notifikasi belum dibaca milik pengguna pada organisasi aktif sebagai dibaca (idempotent).
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '200':
+          description: Jumlah notifikasi yang diperbarui dan unread count terkini
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updated, unreadCount]
+                properties:
+                  updated:
+                    type: integer
+                  unreadCount:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/notifications/{notificationId}/read:
+    post:
+      tags: [Notifications]
+      operationId: markNotificationRead
+      description: Menandai satu notifikasi milik pengguna sebagai dibaca (idempotent). Notifikasi pengguna/tenant lain → 404.
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '200':
+          description: Notifikasi setelah ditandai dibaca
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/portal/activity:
+    get:
+      tags: [Portal]
+      operationId: listPortalActivity
+      description: Riwayat aktivitas proyek untuk owner (hanya data terkirim/terbit pada kontrak proyek yang dapat diakses user; tanpa data internal/pengguna internal). Owner org lain atau proyek tanpa project_owner_access → 404.
+      parameters:
+        - name: contractId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Daftar aktivitas terbaru (urut terbaru dulu)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PortalActivityItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/projects:
     get:
       tags: [Projects]
@@ -4606,6 +4726,80 @@ components:
           type: string
         pdfSha256:
           type: string
+    PortalActivityItem:
+      type: object
+      required: [id, occurredAt, action, summary, entityType, entityId, contractId, contractNumber]
+      properties:
+        id:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+        action:
+          type: string
+        summary:
+          type: string
+        entityType:
+          type: string
+        entityId:
+          type: string
+        contractId:
+          type: string
+          format: uuid
+        contractNumber:
+          type: string
+    NotificationView:
+      type: object
+      required: [id, type, title, body, entityType, entityId, contractId, readAt, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+            [
+              PAYMENT_APPLICATION_SUBMITTED,
+              PAYMENT_APPLICATION_OWNER_REVIEW,
+              PAYMENT_APPLICATION_CHANGES_REQUESTED,
+              PAYMENT_APPLICATION_REJECTED,
+              CERTIFICATE_ISSUED,
+              CHANGE_ORDER_SUBMITTED,
+              CHANGE_ORDER_OWNER_REVIEW,
+              CHANGE_ORDER_CHANGES_REQUESTED,
+              CHANGE_ORDER_APPROVED,
+              CHANGE_ORDER_REJECTED,
+              HANDOVER_PENDING_OWNER,
+              HANDOVER_CONFIRMED,
+              HANDOVER_REJECTED,
+              PAYMENT_RECORDED,
+            ]
+        title:
+          type: string
+        body:
+          type: string
+        entityType:
+          type: string
+        entityId:
+          type: string
+        contractId:
+          type: [string, 'null']
+        readAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+    NotificationListResponse:
+      type: object
+      required: [items, unreadCount]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotificationView'
+        unreadCount:
+          type: integer
     DocumentView:
       type: object
       required:

@@ -10,6 +10,7 @@ import { NumberSequenceService } from '../contracts/number-sequence.service';
 import type { AuthContext } from '../identity/auth.types';
 import { TaxRuleSetsService } from '../tax/tax-rule-sets.service';
 import { DocumentsService } from '../documents/documents.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CertificatesService } from './certificates.service';
 import type { CertificateView } from './certificates.service';
 import type { CreateRetentionReleaseDto } from './dto/retention.dto';
@@ -83,6 +84,7 @@ export class RetentionService {
     private readonly taxRuleSets: TaxRuleSetsService,
     private readonly certificates: CertificatesService,
     private readonly documents: DocumentsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async getLedger(auth: AuthContext, contractId: string): Promise<RetentionLedgerView> {
@@ -208,7 +210,10 @@ export class RetentionService {
       await tx.$queryRaw`
         SELECT id FROM contracts WHERE id = ${candidate.id}::uuid FOR UPDATE
       `;
-      const contract = await tx.contract.findUniqueOrThrow({ where: { id: candidate.id } });
+      const contract = await tx.contract.findUniqueOrThrow({
+        where: { id: candidate.id },
+        include: { project: { select: { name: true } } },
+      });
       if (contract.status !== 'ACTIVE') {
         throw ApiError.conflict(
           'CONTRACT_STATE_CONFLICT',
@@ -374,6 +379,13 @@ export class RetentionService {
         client: tx,
       });
       await this.documents.createCertificateDocuments(tx, certificate.id);
+      await this.notifications.notifyContractor(tx, contract.id, {
+        type: 'CERTIFICATE_ISSUED',
+        title: `Sertifikat pelepasan retensi ${certificateNo} diterbitkan`,
+        body: `Sertifikat ${certificateNo} / invoice ${invoiceNo} untuk proyek ${contract.project.name} telah diterbitkan.`,
+        entityType: 'PaymentCertificate',
+        entityId: certificate.id,
+      });
       return certificate.id;
     });
     return this.certificates.get(auth, certificateId);

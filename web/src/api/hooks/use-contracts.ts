@@ -124,6 +124,52 @@ export interface ContractVersionSummary {
   contractSum: number;
 }
 
+export interface BillingSummary {
+  contractId: string;
+  contractNumber: string;
+  asOf: string;
+  scope: 'full' | 'summary';
+  contractVersionNo: number;
+  contractSum: number;
+  totals: {
+    earnedCum: number;
+    certifiedCum: number;
+    claimedCum: number;
+    paidCum: number;
+    retentionHeld: number;
+    advanceAmount: number;
+    advanceRecovered: number;
+    dpRemaining: number;
+    arOutstanding: number;
+    unbilledWorkTotal: number;
+    unbilledDeductionTotal: number;
+    netUnbilled: number;
+    overbillingTotal: number;
+  };
+  latestMeasurement: {
+    id: string;
+    periodId: string;
+    periodLabel: string;
+    periodSequence: number;
+    revisionNo: number;
+    confirmedAt: string | null;
+  } | null;
+  latestCertificate: {
+    id: string;
+    certificateNo: string;
+    kind: 'PROGRESS' | 'RETENTION_RELEASE';
+    issueDate: string;
+    netPayable: number;
+  } | null;
+  latestApplication: {
+    id: string;
+    number: string;
+    status: string;
+    submittedAt: string | null;
+  } | null;
+  items: unknown[];
+}
+
 export function useContract(contractId: string, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: queryKeys.contracts.detail(contractId),
@@ -419,5 +465,14 @@ export function useDeletePolicyPreset(options?: {
     onError: async (error) => {
       await options?.onError?.(error);
     },
+  });
+}
+
+export function useBillingSummary(contractId: string, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: queryKeys.contracts.billingSummary(contractId),
+    queryFn: () => apiFetch<BillingSummary>(`/api/v1/contracts/${contractId}/billing-summary`),
+    enabled: (options?.enabled ?? true) && contractId.length > 0,
+    retry: false,
   });
 }
