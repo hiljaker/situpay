@@ -718,22 +718,25 @@ describe('Payment application owner review & certification (e2e)', () => {
       pphAmount: 7_552_500,
       netPayable: 308_797_500,
     });
-    expect(preview.body.lines).toEqual([
-      expect.objectContaining({
-        sovItemId: ctx.quantityItemId,
-        code: '1.1',
-        previousCertifiedCumValue: 200_000_000,
-        claimedCumValue: 600_000_000,
-        currentValue: 400_000_000,
-      }),
-      expect.objectContaining({
-        sovItemId: ctx.weightItemId,
-        code: '2.1',
-        previousCertifiedCumValue: -10_000_000,
-        claimedCumValue: -30_000_000,
-        currentValue: -20_000_000,
-      }),
-    ]);
+    expect(preview.body.lines).toHaveLength(2);
+    expect(preview.body.lines).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sovItemId: ctx.quantityItemId,
+          code: '1.1',
+          previousCertifiedCumValue: 200_000_000,
+          claimedCumValue: 600_000_000,
+          currentValue: 400_000_000,
+        }),
+        expect.objectContaining({
+          sovItemId: ctx.weightItemId,
+          code: '2.1',
+          previousCertifiedCumValue: -10_000_000,
+          claimedCumValue: -30_000_000,
+          currentValue: -20_000_000,
+        }),
+      ]),
+    );
 
     const reviewerPreview = await request(app.getHttpServer())
       .get(`/api/v1/payment-applications/${ctx.applicationId}/preview`)

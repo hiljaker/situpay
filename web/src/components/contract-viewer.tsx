@@ -88,6 +88,13 @@ interface VersionSovItem {
   sortOrder: number;
 }
 
+interface AdvanceLedgerSummary {
+  contractId: string;
+  advanceAmount: number;
+  advanceRecovered: number;
+  balance: number;
+}
+
 interface VersionSovResponse {
   contractId: string;
   versionNo: number;
@@ -195,6 +202,12 @@ export function ContractViewer({
     queryKey: ['change-orders', contractId],
     queryFn: () => apiFetch<ChangeOrder[]>(`/api/v1/contracts/${contractId}/change-orders`),
     enabled: meQuery.isSuccess && contractId.length > 0,
+    retry: false,
+  });
+  const advanceLedgerQuery = useQuery({
+    queryKey: ['advance-ledger', contractId],
+    queryFn: () => apiFetch<AdvanceLedgerSummary>(`/api/v1/contracts/${contractId}/advance-ledger`),
+    enabled: variant === 'contractor' && meQuery.isSuccess && contractId.length > 0,
     retry: false,
   });
 
@@ -350,6 +363,14 @@ export function ContractViewer({
             </Button>
             <Button
               component={Link}
+              href={`/contracts/${contractId}/advance-ledger`}
+              variant="outlined"
+              size="small"
+            >
+              Ledger DP
+            </Button>
+            <Button
+              component={Link}
               href={`/contracts/${contractId}/payment-applications`}
               variant="outlined"
               size="small"
@@ -396,6 +417,14 @@ export function ContractViewer({
               label="Nilai kontrak baseline"
               value={formatRupiah(contract.baselineContractSum)}
             />
+            {variant === 'contractor' && contract.status !== 'DRAFT' && advanceLedgerQuery.data ? (
+              <InfoRow
+                label="DP (sisa / ditetapkan)"
+                value={`${formatRupiah(advanceLedgerQuery.data.balance)} / ${formatRupiah(
+                  advanceLedgerQuery.data.advanceAmount,
+                )}`}
+              />
+            ) : null}
             <InfoRow
               label="Versi aktif"
               value={`v${contract.currentVersionNo}${

@@ -171,6 +171,16 @@ export function CertificateDetail({
         <Button component={Link} href={basePath} variant="outlined" size="small">
           Kontrak & versi
         </Button>
+        {variant === 'contractor' ? (
+          <Button
+            component={Link}
+            href={`/contracts/${contractId}/advance-ledger`}
+            variant="outlined"
+            size="small"
+          >
+            Ledger DP
+          </Button>
+        ) : null}
         {certificate.applicationId ? (
           <Button
             component={Link}

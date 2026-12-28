@@ -704,4 +704,121 @@ describe('Certificate atomic issuance, API & immutability (e2e)', () => {
       await prisma.numberSequence.count({ where: { contractId: ctx.contractId, series: 'INV' } }),
     ).toBe(0);
   });
+  it('exposes the advance ledger with per-certificate recovery history and contractor-only access', async () => {
+    const ctx = await setup();
+    const ledgerBefore = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/advance-ledger`)
+      .set('Cookie', ctx.fin.cookie);
+    expect(ledgerBefore.status).toBe(200);
+    expect(ledgerBefore.body).toMatchObject({
+      contractId: ctx.contractId,
+      advanceAmount: 180_000_000,
+      advanceRecovered: 0,
+      balance: 180_000_000,
+      entryCount: 1,
+      entries: [
+        {
+          entryType: 'ESTABLISHED',
+          amount: 180_000_000,
+          certificateId: null,
+          certificateNo: null,
+          invoiceNo: null,
+          runningBalance: 180_000_000,
+        },
+      ],
+    });
+    expect(typeof ledgerBefore.body.entries[0].occurredAt).toBe('string');
+
+    const period1 = await createPeriod(
+      ctx.fin.cookie,
+      ctx.contractId,
+      'Termin 1',
+      '2026-01-01',
+      '2026-01-31',
+    );
+    await createConfirmedMeasurement(ctx, period1, '60', 3000);
+    const app1 = await createOwnerReviewApplication(ctx, period1);
+    const cert1 = await certify(ctx.ownerReviewer.cookie, app1, ctx, '60', 3000);
+    expect(cert1.status).toBe(200);
+    const cert1Id = cert1.body.certificate.id as string;
+    const cert1No = cert1.body.certificate.certificateNo as string;
+    const cert1Invoice = cert1.body.certificate.invoiceNo as string;
+    const issueDate = todayGmt7();
+
+    const close1 = await request(app.getHttpServer())
+      .post(`/api/v1/periods/${period1}/close`)
+      .set(WEB_HEADERS)
+      .set('Cookie', ctx.fin.cookie)
+      .set('Idempotency-Key', `idem-close-${randomUUID()}`)
+      .send({ confirm: true });
+    expect(close1.status).toBe(200);
+
+    const period2 = await createPeriod(
+      ctx.fin.cookie,
+      ctx.contractId,
+      'Termin 2',
+      '2026-02-01',
+      '2026-02-28',
+    );
+    await createConfirmedMeasurement(ctx, period2, '100', 5000);
+    const app2 = await createOwnerReviewApplication(ctx, period2);
+    const cert2 = await certify(ctx.ownerReviewer.cookie, app2, ctx, '100', 5000);
+    expect(cert2.status).toBe(200);
+
+    const ledger = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/advance-ledger`)
+      .set('Cookie', ctx.qs.cookie);
+    expect(ledger.status).toBe(200);
+    expect(ledger.body).toMatchObject({
+      contractId: ctx.contractId,
+      advanceAmount: 180_000_000,
+      advanceRecovered: 180_000_000,
+      balance: 0,
+      entryCount: 3,
+    });
+    const entries = ledger.body.entries as {
+      entryType: string;
+      amount: number;
+      runningBalance: number;
+    }[];
+    expect(entries.map((entry) => [entry.entryType, entry.amount, entry.runningBalance])).toEqual([
+      ['ESTABLISHED', 180_000_000, 180_000_000],
+      ['RECOVERED', 114_000_000, 66_000_000],
+      ['RECOVERED', 66_000_000, 0],
+    ]);
+    expect(entries[1]).toMatchObject({
+      certificateId: cert1Id,
+      certificateNo: cert1No,
+      invoiceNo: cert1Invoice,
+      certificateIssueDate: issueDate,
+    });
+    expect(entries[2]).toMatchObject({
+      certificateId: cert2.body.certificate.id,
+      certificateNo: cert2.body.certificate.certificateNo,
+      invoiceNo: cert2.body.certificate.invoiceNo,
+      certificateIssueDate: issueDate,
+    });
+    const establishedSum = entries
+      .filter((entry) => entry.entryType === 'ESTABLISHED')
+      .reduce((sum, entry) => sum + entry.amount, 0);
+    const recoveredSum = entries
+      .filter((entry) => entry.entryType === 'RECOVERED')
+      .reduce((sum, entry) => sum + entry.amount, 0);
+    expect(ledger.body.balance).toBe(establishedSum - recoveredSum);
+    expect(ledger.body.balance).toBeGreaterThanOrEqual(0);
+
+    const ownerAttempt = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/advance-ledger`)
+      .set('Cookie', ctx.ownerViewer.cookie);
+    expect(ownerAttempt.status).toBe(403);
+    const other = await registerAdmin('LedgerLain');
+    const crossTenant = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/advance-ledger`)
+      .set('Cookie', other.cookie);
+    expect(crossTenant.status).toBe(404);
+    const missing = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${randomUUID()}/advance-ledger`)
+      .set('Cookie', ctx.qs.cookie);
+    expect(missing.status).toBe(404);
+  });
 });

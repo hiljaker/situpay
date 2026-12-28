@@ -1461,6 +1461,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/contracts/{contractId}/advance-ledger:
+    get:
+      tags: [Billing]
+      operationId: getAdvanceLedger
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Ledger DP kontrak — entri ESTABLISHED/RECOVERED berurutan dengan saldo berjalan, total ditetapkan, dipulihkan, dan sisa (kontraktor; append-only)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdvanceLedgerView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/contracts/{contractId}/certificates:
     get:
       tags: [Billing]
@@ -3825,6 +3842,56 @@ components:
           items:
             type: object
             additionalProperties: true
+    AdvanceLedgerView:
+      type: object
+      required: [contractId, advanceAmount, advanceRecovered, balance, entryCount, entries]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        advanceAmount:
+          type: integer
+          description: Σ entri ESTABLISHED
+        advanceRecovered:
+          type: integer
+          description: Σ entri RECOVERED
+        balance:
+          type: integer
+          description: Saldo DP = Σ ESTABLISHED − Σ RECOVERED (tidak negatif)
+        entryCount:
+          type: integer
+        entries:
+          type: array
+          items:
+            type: object
+            required: [id, entryType, amount, occurredAt, runningBalance]
+            properties:
+              id:
+                type: string
+                format: uuid
+              entryType:
+                type: string
+                enum: [ESTABLISHED, RECOVERED]
+              amount:
+                type: integer
+              occurredAt:
+                type: string
+                format: date-time
+              certificateId:
+                type: [string, 'null']
+                format: uuid
+              certificateNo:
+                type: [string, 'null']
+              invoiceNo:
+                type: [string, 'null']
+              certificateIssueDate:
+                type: [string, 'null']
+                format: date
+              runningBalance:
+                type: integer
+              createdByUserId:
+                type: [string, 'null']
+                format: uuid
     CertificateView:
       type: object
       required:
