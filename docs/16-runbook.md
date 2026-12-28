@@ -94,7 +94,9 @@ Kata sandi semua akun demo: `SitupayDemo123!` (hash Argon2id tetap di `api/prism
 | Browser E2E + axe (butuh API+worker+web hidup + DB ter-seed) | `pnpm test:browser` (lihat langkah di bawah) |
 | OpenAPI lint & coverage | `make openapi-lint` |
 | Security scan | `make security` (gitleaks, npm audit) |
-| Load test | `make test-load` |
+| Benchmark engine & PDF | `pnpm benchmark` |
+| Load test autocannon (API hidup + DB seed; mutasi draft addendum) | `LOAD_BASE_URL=... LOAD_WEB_ORIGIN=... pnpm test:load` |
+| Ukur bundle web (setelah build) | `pnpm --filter @situpay/web build && pnpm measure:bundle` |
 | Semua gate lokal | `make verify` |
 
 Menjalankan browser E2E & axe lokal (contoh memakai DB `situpay_e2e` terpisah dan port 18080/13000):

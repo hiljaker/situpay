@@ -16,6 +16,9 @@
     "test:integration": "pnpm --filter @situpay/api test:integration",
     "test:security": "pnpm --filter @situpay/api test:security",
     "test:browser": "playwright test",
+    "benchmark": "pnpm --filter @situpay/api benchmark",
+    "test:load": "node scripts/load-test.mjs",
+    "measure:bundle": "node scripts/measure-bundle.mjs",
     "test:e2e": "pnpm --filter @situpay/api test:e2e",
     "openapi:lint": "node scripts/openapi-lint.mjs"
   },
@@ -23,6 +26,7 @@
     "@apidevtools/swagger-parser": "13.1.1",
     "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.0",
+    "autocannon": "9.0.0",
     "dotenv-cli": "11.1.0",
     "eslint": "9.39.5",
     "prettier": "3.10.3",
