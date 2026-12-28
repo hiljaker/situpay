@@ -50,12 +50,13 @@ Validasi env dilakukan saat startup; aplikasi gagal cepat bila variabel wajib hi
 cp .env.example .env
 docker compose up -d postgres s3mock
 pnpm install
-pnpm --filter api prisma migrate deploy
-pnpm --filter api seed          # data demo deterministik
-pnpm dev                        # API :8080 + worker + web :3000
+pnpm --filter @situpay/api prisma:migrate
+pnpm --filter @situpay/api seed          # data demo deterministik (idempotent)
+# atau: pnpm --filter @situpay/api seed:reset  # kosongkan semua tabel lalu seed ulang (ditolak di production)
+pnpm dev                                  # API :8080 + worker + web :3000
 ```
 
-Alternatif terpisah: `pnpm --filter api start:dev`, `pnpm --filter api start:worker:dev`, `pnpm --filter web dev`.
+Alternatif terpisah: `pnpm --filter @situpay/api dev`, `pnpm --filter @situpay/api dev:worker`, `pnpm --filter @situpay/web dev`.
 
 Health lokal:
 
@@ -65,18 +66,20 @@ curl -s localhost:8080/readyz | jq
 curl -s localhost:8080/metrics | head
 ```
 
-Akun demo (sintetis, dari seed; reset dengan `pnpm --filter api seed:reset`):
+Akun demo (sintetis, dari seed; reset dengan `pnpm --filter @situpay/api seed:reset`):
 
-| Email | Role |
-| --- | --- |
-| `admin@situpay.test` | Contractor Admin |
-| `qs@situpay.test` | QS Engineer |
-| `pm@situpay.test` | Project Manager |
-| `finance@situpay.test` | Finance AR |
-| `owner.reviewer@klien.test` | Owner Reviewer |
-| `owner.viewer@klien.test` | Owner Viewer |
+| Email | Role | Organisasi |
+| --- | --- | --- |
+| `admin@situpay.test` | Contractor Admin | PT Situpay Konstruksi (sintetis) |
+| `qs@situpay.test` | QS Engineer | PT Situpay Konstruksi (sintetis) |
+| `pm@situpay.test` | Project Manager | PT Situpay Konstruksi (sintetis) |
+| `finance@situpay.test` | Finance AR | PT Situpay Konstruksi (sintetis) |
+| `owner.reviewer@klien.test` | Owner Reviewer | PT Klien Swasta Nusantara (sintetis) |
+| `owner.viewer@klien.test` | Owner Viewer | PT Klien Swasta Nusantara (sintetis) |
+| `owner.reviewer@pemerintah.test` | Owner Reviewer | Kementerian Pekerjaan Sintetis |
+| `owner.viewer@pemerintah.test` | Owner Viewer | Kementerian Pekerjaan Sintetis |
 
-Kata sandi demo didokumentasikan di README seed (hanya untuk data sintetis; jangan dipakai di produksi).
+Kata sandi semua akun demo: `SitupayDemo123!` (hash Argon2id tetap di `api/prisma/seed.ts`; hanya untuk data sintetis, jangan dipakai di produksi). Seed deterministik berisi 1 org kontraktor, 2 org owner, proyek swasta (`PRJ-SWASTA-01`) & pemerintah (`PRJ-PEMERINTAH-01`), SOV 20 item untuk proyek swasta, periode/pengukuran/pengajuan/sertifikat/pembayaran, dan event PHO menunggu konfirmasi owner. `seed` idempotent (dilewati bila data demo sudah ada) dan menolak menimpa data non-demo; `seed:reset` menolak berjalan saat `NODE_ENV=production`.
 
 ## 5. Perintah pengujian & verifikasi
 
@@ -104,7 +107,7 @@ Urutan:
    - `worker`: image sama, command `start:worker:prod`; jalankan minimal 1 replika.
    - Set env bersama (`DATABASE_URL`, `DIRECT_DATABASE_URL`, `SESSION_SECRET`, `WEB_ORIGINS`, `S3_*`, `RESEND_*`, `COOKIE_SECURE=true`, `COOKIE_SAMESITE=none`).
 4. **Vercel**: project `web/`; env `NEXT_PUBLIC_API_URL=https://<api>.up.railway.app`; deploy; catat URL produksi, lalu masukkan ke `WEB_ORIGINS`/`WEB_URL` di Railway dan redeploy API.
-5. **Seed demo** (opsional di produksi): jalankan `seed` sekali (idempotent) atau lewat job; pastikan data sintetis.
+5. **Seed demo** (opsional di produksi): jalankan `seed` sekali (idempotent; tidak menimpa data non-demo); `seed:reset` hanya untuk lingkungan sintetis dan ditolak di production.
 6. **Smoke test**: `/healthz`, `/readyz` 200; login demo; buat/muat proyek; verifikasi dokumen; Playwright smoke terhadap URL produksi.
 
 Catatan cookie lintas domain: web di `*.vercel.app`, API di `*.up.railway.app` → `SameSite=None; Secure`; tanpa ini browser tidak mengirim cookie sesi. Jika memakai custom domain, perbarui `WEB_ORIGINS` & `WEB_URL`.
