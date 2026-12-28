@@ -821,4 +821,380 @@ describe('Certificate atomic issuance, API & immutability (e2e)', () => {
       .set('Cookie', ctx.qs.cookie);
     expect(missing.status).toBe(404);
   });
+  it('issues PHO/FHO retention release certificates with tax, ledger posting, idempotency and access control', async () => {
+    const ctx = await setup();
+    const periodId = await createPeriod(
+      ctx.fin.cookie,
+      ctx.contractId,
+      'Termin 1',
+      '2026-01-01',
+      '2026-01-31',
+    );
+    await createConfirmedMeasurement(ctx, periodId, '60', 3000);
+    const applicationId = await createOwnerReviewApplication(ctx, periodId);
+    const certified = await certify(ctx.ownerReviewer.cookie, applicationId, ctx, '60', 3000);
+    expect(certified.status).toBe(200);
+    const progressCertificateId = certified.body.certificate.id as string;
+    const progressCertificateNo = certified.body.certificate.certificateNo as string;
+    const issueDate = todayGmt7();
+
+    const release = (
+      cookie: string,
+      body: Record<string, unknown>,
+      key: string | null = `idem-rel-${randomUUID()}`,
+    ) => {
+      const requestBuilder = request(app.getHttpServer())
+        .post(`/api/v1/contracts/${ctx.contractId}/retention-releases`)
+        .set(WEB_HEADERS)
+        .set('Cookie', cookie);
+      if (key !== null) {
+        requestBuilder.set('Idempotency-Key', key);
+      }
+      return requestBuilder.send(body);
+    };
+    const createHandover = (cookie: string, kind: 'PHO' | 'FHO', eventDate: string) =>
+      request(app.getHttpServer())
+        .post(`/api/v1/contracts/${ctx.contractId}/handover-events`)
+        .set(WEB_HEADERS)
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', `idem-ho-${randomUUID()}`)
+        .send({ kind, eventDate });
+    const confirmHandover = (eventId: string) =>
+      request(app.getHttpServer())
+        .post(`/api/v1/handover-events/${eventId}/owner-decision`)
+        .set(WEB_HEADERS)
+        .set('Cookie', ctx.ownerReviewer.cookie)
+        .set('Idempotency-Key', `idem-hod-${randomUUID()}`)
+        .send({ decision: 'APPROVE' });
+
+    const beforeEvent = await release(ctx.fin.cookie, { milestone: 'PHO' });
+    expect(beforeEvent.status).toBe(409);
+    expect(beforeEvent.body.error.code).toBe('RELEASE_NOT_ELIGIBLE');
+
+    const pmAttempt = await release(ctx.pm.cookie, { milestone: 'PHO' });
+    expect(pmAttempt.status).toBe(403);
+    const ownerAttempt = await release(ctx.ownerReviewer.cookie, { milestone: 'PHO' });
+    expect(ownerAttempt.status).toBe(403);
+    const missingKey = await release(ctx.fin.cookie, { milestone: 'PHO' }, null);
+    expect(missingKey.status).toBe(400);
+    expect(missingKey.body.error.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
+    const invalidMilestone = await release(ctx.fin.cookie, { milestone: 'FHO' });
+    expect(invalidMilestone.status).toBe(409);
+    expect(invalidMilestone.body.error.code).toBe('RELEASE_NOT_ELIGIBLE');
+
+    const ledgerBefore = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/retention-ledger`)
+      .set('Cookie', ctx.qs.cookie);
+    expect(ledgerBefore.status).toBe(200);
+    expect(ledgerBefore.body).toMatchObject({
+      contractId: ctx.contractId,
+      retentionRateBp: 500,
+      capPercentBp: 500,
+      capBasisContractSum: 900_000_000,
+      capAmount: 45_000_000,
+      withheldTotal: 28_500_000,
+      releasedTotal: 0,
+      heldBalance: 28_500_000,
+      remainingCap: 16_500_000,
+      entryCount: 1,
+      entries: [
+        {
+          entryType: 'WITHHELD',
+          amount: 28_500_000,
+          certificateId: progressCertificateId,
+          certificateNo: progressCertificateNo,
+          certificateKind: 'PROGRESS',
+          releaseMilestone: null,
+          runningBalance: 28_500_000,
+        },
+      ],
+    });
+
+    const phoEvent = await createHandover(ctx.pm.cookie, 'PHO', '2026-12-01');
+    expect(phoEvent.status).toBe(201);
+    const pendingRelease = await release(ctx.fin.cookie, { milestone: 'PHO' });
+    expect(pendingRelease.status).toBe(409);
+    expect(pendingRelease.body.error.code).toBe('RELEASE_NOT_ELIGIBLE');
+    const confirmedPho = await confirmHandover(phoEvent.body.id as string);
+    expect(confirmedPho.status).toBe(200);
+    expect(confirmedPho.body.status).toBe('CONFIRMED');
+
+    const phoKey = `idem-rel-${randomUUID()}`;
+    const phoRelease = await release(ctx.fin.cookie, { milestone: 'PHO' }, phoKey);
+    expect(phoRelease.status).toBe(201);
+    expect(phoRelease.body).toMatchObject({
+      kind: 'RETENTION_RELEASE',
+      releaseMilestone: 'PHO',
+      releaseAmount: 14_250_000,
+      certificateNo: `PC-${ctx.contractNumber}-2`,
+      invoiceNo: `INV-${ctx.contractNumber}-2`,
+      previousCertificateId: progressCertificateId,
+      issueDate,
+      dueDate: addDays(issueDate, 30),
+      currentWorkValue: 0,
+      advanceRecovery: 0,
+      retentionWithheld: 0,
+      adjustmentsInDpp: 0,
+      invoiceDpp: 14_250_000,
+      ppnBase: 14_250_000,
+      ppnAmount: 1_567_500,
+      ppnChargedToOwner: 1_567_500,
+      pphBase: 14_250_000,
+      pphAmount: 377_625,
+      pphDeducted: 377_625,
+      adjustmentsPostTax: 0,
+      netPayable: 15_439_875,
+      retentionCapBasisContractSum: 900_000_000,
+      retentionCapAmount: 45_000_000,
+      certifiedByUserId: null,
+      issuedByUserId: ctx.fin.userId,
+      lines: [],
+      documents: [],
+      taxRuleSet: expect.objectContaining({ code: 'ID_2026_V1' }),
+    });
+    const phoCertificateId = phoRelease.body.id as string;
+    const storedPho = await prisma.paymentCertificate.findUniqueOrThrow({
+      where: { id: phoCertificateId },
+    });
+    expect(storedPho).toMatchObject({
+      kind: 'RETENTION_RELEASE',
+      releaseMilestone: 'PHO',
+      releaseAmount: 14_250_000n,
+      invoiceDpp: 14_250_000n,
+      netPayable: 15_439_875n,
+      previousCertificateId: progressCertificateId,
+    });
+
+    const replayPho = await release(ctx.fin.cookie, { milestone: 'PHO' }, phoKey);
+    expect(replayPho.status).toBe(201);
+    expect(replayPho.body.id).toBe(phoCertificateId);
+    const duplicatePho = await release(ctx.fin.cookie, { milestone: 'PHO' });
+    expect(duplicatePho.status).toBe(409);
+    expect(duplicatePho.body.error.code).toBe('RELEASE_ALREADY_ISSUED');
+    expect(
+      await prisma.paymentCertificate.count({
+        where: { contractId: ctx.contractId, kind: 'RETENTION_RELEASE' },
+      }),
+    ).toBe(1);
+
+    const releaseAudit = await prisma.auditEvent.findFirstOrThrow({
+      where: {
+        entityType: 'PaymentCertificate',
+        entityId: phoCertificateId,
+        action: 'certificate.issued',
+      },
+    });
+    expect(releaseAudit.actorUserId).toBe(ctx.fin.userId);
+    expect(releaseAudit.metadata).toMatchObject({
+      kind: 'RETENTION_RELEASE',
+      milestone: 'PHO',
+      releaseAmount: '14250000',
+      netPayable: '15439875',
+    });
+
+    const certificatesList = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/certificates`)
+      .set('Cookie', ctx.qs.cookie);
+    expect(certificatesList.status).toBe(200);
+    expect(certificatesList.body).toHaveLength(2);
+    expect(certificatesList.body[1]).toMatchObject({
+      id: phoCertificateId,
+      kind: 'RETENTION_RELEASE',
+      releaseMilestone: 'PHO',
+      releaseAmount: 14_250_000,
+      paymentStatus: 'UNPAID',
+    });
+    const ownerCertificates = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/certificates`)
+      .set('Cookie', ctx.ownerViewer.cookie);
+    expect(ownerCertificates.status).toBe(200);
+    expect(ownerCertificates.body).toHaveLength(2);
+
+    const ledgerAfterPho = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/retention-ledger`)
+      .set('Cookie', ctx.qs.cookie);
+    expect(ledgerAfterPho.status).toBe(200);
+    expect(ledgerAfterPho.body).toMatchObject({
+      withheldTotal: 28_500_000,
+      releasedTotal: 14_250_000,
+      heldBalance: 14_250_000,
+      entryCount: 2,
+    });
+    expect(ledgerAfterPho.body.entries[1]).toMatchObject({
+      entryType: 'RELEASED',
+      amount: 14_250_000,
+      certificateId: phoCertificateId,
+      certificateNo: `PC-${ctx.contractNumber}-2`,
+      certificateKind: 'RETENTION_RELEASE',
+      releaseMilestone: 'PHO',
+      runningBalance: 14_250_000,
+    });
+
+    const fhoEvent = await createHandover(ctx.fin.cookie, 'FHO', '2026-12-10');
+    expect(fhoEvent.status).toBe(201);
+    const confirmedFho = await confirmHandover(fhoEvent.body.id as string);
+    expect(confirmedFho.status).toBe(200);
+    expect(confirmedFho.body.status).toBe('CONFIRMED');
+
+    const fhoKey = `idem-rel-${randomUUID()}`;
+    const fhoRelease = await release(ctx.fin.cookie, { milestone: 'FHO' }, fhoKey);
+    expect(fhoRelease.status).toBe(201);
+    expect(fhoRelease.body).toMatchObject({
+      kind: 'RETENTION_RELEASE',
+      releaseMilestone: 'FHO',
+      releaseAmount: 14_250_000,
+      certificateNo: `PC-${ctx.contractNumber}-3`,
+      invoiceNo: `INV-${ctx.contractNumber}-3`,
+      previousCertificateId: phoCertificateId,
+      invoiceDpp: 14_250_000,
+      ppnAmount: 1_567_500,
+      pphAmount: 377_625,
+      netPayable: 15_439_875,
+    });
+    const replayFho = await release(ctx.fin.cookie, { milestone: 'FHO' }, fhoKey);
+    expect(replayFho.status).toBe(201);
+    expect(replayFho.body.id).toBe(fhoRelease.body.id);
+    const duplicateFho = await release(ctx.fin.cookie, { milestone: 'FHO' });
+    expect(duplicateFho.status).toBe(409);
+    expect(duplicateFho.body.error.code).toBe('RELEASE_ALREADY_ISSUED');
+
+    const ledgerFinal = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/retention-ledger`)
+      .set('Cookie', ctx.fin.cookie);
+    expect(ledgerFinal.status).toBe(200);
+    expect(ledgerFinal.body).toMatchObject({
+      withheldTotal: 28_500_000,
+      releasedTotal: 28_500_000,
+      heldBalance: 0,
+      remainingCap: 16_500_000,
+      entryCount: 3,
+    });
+    expect(ledgerFinal.body.entries[2]).toMatchObject({
+      entryType: 'RELEASED',
+      amount: 14_250_000,
+      certificateId: fhoRelease.body.id,
+      certificateKind: 'RETENTION_RELEASE',
+      releaseMilestone: 'FHO',
+      runningBalance: 0,
+    });
+
+    const ownerLedger = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/retention-ledger`)
+      .set('Cookie', ctx.ownerViewer.cookie);
+    expect(ownerLedger.status).toBe(403);
+    const other = await registerAdmin('RetensiLain');
+    const crossTenant = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/retention-ledger`)
+      .set('Cookie', other.cookie);
+    expect(crossTenant.status).toBe(404);
+  });
+
+  it('supports FHO-first release, rejects PHO afterward with NOTHING_TO_RELEASE and enforces DB unique per milestone', async () => {
+    const ctx = await setup();
+    const periodId = await createPeriod(
+      ctx.fin.cookie,
+      ctx.contractId,
+      'Termin 1',
+      '2026-01-01',
+      '2026-01-31',
+    );
+    await createConfirmedMeasurement(ctx, periodId, '60', 3000);
+    const applicationId = await createOwnerReviewApplication(ctx, periodId);
+    const certified = await certify(ctx.ownerReviewer.cookie, applicationId, ctx, '60', 3000);
+    expect(certified.status).toBe(200);
+    const issueDate = todayGmt7();
+
+    const createHandover = (kind: 'PHO' | 'FHO', eventDate: string) =>
+      request(app.getHttpServer())
+        .post(`/api/v1/contracts/${ctx.contractId}/handover-events`)
+        .set(WEB_HEADERS)
+        .set('Cookie', ctx.pm.cookie)
+        .set('Idempotency-Key', `idem-ho-${randomUUID()}`)
+        .send({ kind, eventDate });
+    const decideHandover = (eventId: string, body: Record<string, unknown>) =>
+      request(app.getHttpServer())
+        .post(`/api/v1/handover-events/${eventId}/owner-decision`)
+        .set(WEB_HEADERS)
+        .set('Cookie', ctx.ownerReviewer.cookie)
+        .set('Idempotency-Key', `idem-hod-${randomUUID()}`)
+        .send(body);
+    const release = (milestone: 'PHO' | 'FHO') =>
+      request(app.getHttpServer())
+        .post(`/api/v1/contracts/${ctx.contractId}/retention-releases`)
+        .set(WEB_HEADERS)
+        .set('Cookie', ctx.fin.cookie)
+        .set('Idempotency-Key', `idem-rel-${randomUUID()}`)
+        .send({ milestone });
+
+    const rejectedEvent = await createHandover('PHO', '2026-12-01');
+    expect(rejectedEvent.status).toBe(201);
+    const rejected = await decideHandover(rejectedEvent.body.id as string, {
+      decision: 'REJECT',
+      comment: 'Belum sesuai BA',
+    });
+    expect(rejected.status).toBe(200);
+    const rejectedRelease = await release('PHO');
+    expect(rejectedRelease.status).toBe(409);
+    expect(rejectedRelease.body.error.code).toBe('RELEASE_NOT_ELIGIBLE');
+
+    const phoEvent = await createHandover('PHO', '2026-12-05');
+    expect(phoEvent.status).toBe(201);
+    const fhoEvent = await createHandover('FHO', '2026-12-10');
+    expect(fhoEvent.status).toBe(201);
+    expect((await decideHandover(phoEvent.body.id as string, { decision: 'APPROVE' })).status).toBe(
+      200,
+    );
+    expect((await decideHandover(fhoEvent.body.id as string, { decision: 'APPROVE' })).status).toBe(
+      200,
+    );
+
+    const fhoRelease = await release('FHO');
+    expect(fhoRelease.status).toBe(201);
+    expect(fhoRelease.body).toMatchObject({
+      kind: 'RETENTION_RELEASE',
+      releaseMilestone: 'FHO',
+      releaseAmount: 28_500_000,
+      invoiceDpp: 28_500_000,
+      ppnBase: 28_500_000,
+      ppnAmount: 3_135_000,
+      pphAmount: 755_250,
+      netPayable: 30_879_750,
+      certificateNo: `PC-${ctx.contractNumber}-2`,
+      issueDate,
+    });
+    const phoAfterFho = await release('PHO');
+    expect(phoAfterFho.status).toBe(409);
+    expect(phoAfterFho.body.error.code).toBe('NOTHING_TO_RELEASE');
+
+    const ledger = await request(app.getHttpServer())
+      .get(`/api/v1/contracts/${ctx.contractId}/retention-ledger`)
+      .set('Cookie', ctx.qs.cookie);
+    expect(ledger.status).toBe(200);
+    expect(ledger.body).toMatchObject({
+      withheldTotal: 28_500_000,
+      releasedTotal: 28_500_000,
+      heldBalance: 0,
+      entryCount: 2,
+    });
+    expect(ledger.body.entries[1]).toMatchObject({
+      entryType: 'RELEASED',
+      amount: 28_500_000,
+      releaseMilestone: 'FHO',
+      runningBalance: 0,
+    });
+
+    await expect(
+      prisma.paymentCertificate.create({
+        data: {
+          contractId: ctx.contractId,
+          kind: 'RETENTION_RELEASE',
+          releaseMilestone: 'FHO',
+          releaseAmount: 1n,
+          certificateNo: 'PC-DUP-RELEASE',
+          invoiceNo: 'INV-DUP-RELEASE',
+          issueDate: new Date('2026-04-01T00:00:00.000Z'),
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'P2002' });
+  });
 });

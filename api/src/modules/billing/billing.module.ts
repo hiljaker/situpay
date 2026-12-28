@@ -7,6 +7,8 @@ import { AdvanceLedgerController } from './advance-ledger.controller';
 import { AdvanceLedgerService } from './advance-ledger.service';
 import { CertificatesController } from './certificates.controller';
 import { HandoverEventsController } from './handover-events.controller';
+import { RetentionController } from './retention.controller';
+import { RetentionService } from './retention.service';
 import { HandoverEventsService } from './handover-events.service';
 import { CertificatesService } from './certificates.service';
 import { ContractPositionController } from './contract-position.controller';
@@ -29,6 +31,7 @@ import { PeriodsService } from './periods.service';
     CertificatesController,
     AdvanceLedgerController,
     HandoverEventsController,
+    RetentionController,
   ],
   providers: [
     PeriodsService,
@@ -39,6 +42,7 @@ import { PeriodsService } from './periods.service';
     CertificatesService,
     AdvanceLedgerService,
     HandoverEventsService,
+    RetentionService,
   ],
   exports: [PeriodsService, MeasurementsService, PaymentApplicationsService, CertificatesService],
 })

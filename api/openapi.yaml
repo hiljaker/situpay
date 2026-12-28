@@ -1461,6 +1461,64 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/contracts/{contractId}/retention-ledger:
+    get:
+      tags: [Billing]
+      operationId: getRetentionLedger
+      description: Ledger retensi kontrak — entri WITHHELD/RELEASED berurutan dengan saldo berjalan, total ditahan/dilepas, saldo, cap kumulatif (high-water mark), dan tautan sertifikat (kontraktor)
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Ledger retensi kontrak
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetentionLedgerView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/retention-releases:
+    post:
+      tags: [Billing]
+      operationId: issueRetentionRelease
+      description: Menerbitkan sertifikat pelepasan retensi (PHO/FHO) untuk Finance AR. Mensyaratkan event milestone CONFIRMED, belum ada release untuk milestone tsb, dan release_amount > 0. Atomik dengan entri ledger RELEASED, nomor PC/INV, pajak sesuai policy, dan audit.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [milestone]
+              properties:
+                milestone:
+                  type: string
+                  enum: [PHO, FHO]
+      responses:
+        '201':
+          description: Sertifikat pelepasan retensi diterbitkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificateView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: RELEASE_NOT_ELIGIBLE, RELEASE_ALREADY_ISSUED, NOTHING_TO_RELEASE, NET_PAYABLE_ZERO, atau CONTRACT_STATE_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/contracts/{contractId}/handover-events:
     get:
       tags: [Billing]
@@ -3956,6 +4014,82 @@ components:
           items:
             type: object
             additionalProperties: true
+    RetentionLedgerView:
+      type: object
+      required:
+        [
+          contractId,
+          retentionRateBp,
+          capPercentBp,
+          capBasisContractSum,
+          capAmount,
+          withheldTotal,
+          releasedTotal,
+          heldBalance,
+          remainingCap,
+          entryCount,
+          entries,
+        ]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        retentionRateBp:
+          type: integer
+        capPercentBp:
+          type: integer
+        capBasisContractSum:
+          type: integer
+        capAmount:
+          type: integer
+        withheldTotal:
+          type: integer
+        releasedTotal:
+          type: integer
+        heldBalance:
+          type: integer
+        remainingCap:
+          type: integer
+        entryCount:
+          type: integer
+        entries:
+          type: array
+          items:
+            type: object
+            required: [id, entryType, amount, occurredAt, runningBalance]
+            properties:
+              id:
+                type: string
+                format: uuid
+              entryType:
+                type: string
+                enum: [WITHHELD, RELEASED]
+              amount:
+                type: integer
+              occurredAt:
+                type: string
+                format: date-time
+              certificateId:
+                type: [string, 'null']
+                format: uuid
+              certificateNo:
+                type: [string, 'null']
+              invoiceNo:
+                type: [string, 'null']
+              certificateKind:
+                type: [string, 'null']
+                enum: [PROGRESS, RETENTION_RELEASE, null]
+              certificateIssueDate:
+                type: [string, 'null']
+                format: date
+              releaseMilestone:
+                type: [string, 'null']
+                enum: [PHO, FHO, null]
+              runningBalance:
+                type: integer
+              createdByUserId:
+                type: [string, 'null']
+                format: uuid
     HandoverEventView:
       type: object
       required: [id, contractId, kind, eventDate, status, createdAt]
@@ -4084,6 +4218,11 @@ components:
         kind:
           type: string
           enum: [PROGRESS, RETENTION_RELEASE]
+        releaseMilestone:
+          type: [string, 'null']
+          enum: [PHO, FHO, null]
+        releaseAmount:
+          type: [integer, 'null']
         issueDate:
           type: string
           format: date

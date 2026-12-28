@@ -692,6 +692,8 @@ model PaymentCertificate {
   applicationRevisionId       String?                @unique @map("application_revision_id") @db.Uuid
   previousCertificateId       String?                @map("previous_certificate_id") @db.Uuid
   kind                        PaymentCertificateKind @default(PROGRESS)
+  releaseMilestone            HandoverKind?          @map("release_milestone")
+  releaseAmount               BigInt?                @map("release_amount")
   certificateNo               String                 @map("certificate_no") @db.VarChar(80)
   invoiceNo                   String?                @map("invoice_no") @db.VarChar(80)
   issueDate                   DateTime               @map("issue_date") @db.Date

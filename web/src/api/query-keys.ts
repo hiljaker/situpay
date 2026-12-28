@@ -35,6 +35,7 @@ export const queryKeys = {
     position: (contractId: string, asOf: string) =>
       ['contract-position', contractId, asOf] as const,
     advanceLedger: (contractId: string) => ['advance-ledger', contractId] as const,
+    retentionLedger: (contractId: string) => ['retention-ledger', contractId] as const,
     handoverEvents: (contractId: string) => ['handover-events', contractId] as const,
     certificates: (contractId: string) => ['certificates', contractId] as const,
   },

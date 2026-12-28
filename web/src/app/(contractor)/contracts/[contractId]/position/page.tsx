@@ -124,6 +124,14 @@ export default function ContractPositionPage() {
         </Button>
         <Button
           component={Link}
+          href={`/contracts/${contractId}/retention-ledger`}
+          variant="outlined"
+          size="small"
+        >
+          Ledger retensi
+        </Button>
+        <Button
+          component={Link}
           href={`/contracts/${contractId}/certificates`}
           variant="outlined"
           size="small"

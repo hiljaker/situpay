@@ -290,6 +290,14 @@ export function ContractViewer({
             </Button>
             <Button
               component={Link}
+              href={`/contracts/${contractId}/retention-ledger`}
+              variant="outlined"
+              size="small"
+            >
+              Ledger retensi
+            </Button>
+            <Button
+              component={Link}
               href={`/contracts/${contractId}/payment-applications`}
               variant="outlined"
               size="small"

@@ -79,6 +79,8 @@ export interface Certificate {
   applicationRevisionId: string | null;
   previousCertificateId: string | null;
   kind: CertificateKind;
+  releaseMilestone: 'PHO' | 'FHO' | null;
+  releaseAmount: number | null;
   certificateNo: string;
   invoiceNo: string | null;
   issueDate: string;

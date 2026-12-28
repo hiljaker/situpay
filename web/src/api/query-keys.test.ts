@@ -27,6 +27,7 @@ describe('query keys factory', () => {
     expect(queryKeys.me()).toEqual(['me']);
     expect(queryKeys.contracts.detail('c1')).toEqual(['contract', 'c1']);
     expect(queryKeys.contracts.advanceLedger('c1')).toEqual(['advance-ledger', 'c1']);
+    expect(queryKeys.contracts.retentionLedger('c1')).toEqual(['retention-ledger', 'c1']);
     expect(queryKeys.contracts.handoverEvents('c1')).toEqual(['handover-events', 'c1']);
     expect(queryKeys.periods.measurements('p1')).toEqual(['measurements', 'p1']);
     expect(queryKeys.approvals.pending()).toEqual(['approvals', 'pending']);

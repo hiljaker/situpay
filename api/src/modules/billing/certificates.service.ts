@@ -40,6 +40,8 @@ export interface CertificateView {
   applicationRevisionId: string | null;
   previousCertificateId: string | null;
   kind: PaymentCertificateKind;
+  releaseMilestone: 'PHO' | 'FHO' | null;
+  releaseAmount: number | null;
   certificateNo: string;
   invoiceNo: string | null;
   issueDate: string;
@@ -224,6 +226,9 @@ export class CertificatesService {
         applicationRevisionId: certificate.applicationRevisionId,
         previousCertificateId: certificate.previousCertificateId,
         kind: certificate.kind,
+        releaseMilestone: certificate.releaseMilestone,
+        releaseAmount:
+          certificate.releaseAmount === null ? null : toMoney(certificate.releaseAmount),
         certificateNo: certificate.certificateNo,
         invoiceNo: certificate.invoiceNo,
         issueDate: certificate.issueDate.toISOString().slice(0, 10),
