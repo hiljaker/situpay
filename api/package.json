@@ -8,6 +8,7 @@
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:unit": "jest --config jest.config.cjs",
+    "test:security": "jest --config jest.integration.config.cjs --runInBand --runTestsByPath test/integration/security.e2e-spec.ts",
     "test:integration": "node scripts/test-integration.mjs",
     "test:e2e": "node scripts/test-e2e.mjs",
     "prisma:generate": "node scripts/prisma-cli.mjs generate",

@@ -90,6 +90,7 @@ Kata sandi semua akun demo: `SitupayDemo123!` (hash Argon2id tetap di `api/prism
 | Integrasi (butuh PostgreSQL test) | `make test-integration` |
 | E2E API (butuh API + DB test hidup) | `make test-e2e` |
 | Web unit/component | `pnpm test:web` |
+| Security test suite (IDOR, CSRF, rate limit, sesi, verifikasi publik) | `pnpm test:security` (butuh PostgreSQL test termigrasi) |
 | Browser E2E + axe (butuh API+web hidup) | `make test-browser` |
 | OpenAPI lint & coverage | `make openapi-lint` |
 | Security scan | `make security` (gitleaks, npm audit) |

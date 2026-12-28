@@ -14,6 +14,7 @@
     "test:unit": "pnpm --filter @situpay/api test:unit && pnpm --filter @situpay/web test",
     "test:web": "pnpm --filter @situpay/web test",
     "test:integration": "pnpm --filter @situpay/api test:integration",
+    "test:security": "pnpm --filter @situpay/api test:security",
     "test:e2e": "pnpm --filter @situpay/api test:e2e",
     "openapi:lint": "node scripts/openapi-lint.mjs"
   },

@@ -19,6 +19,8 @@ import { Roles } from '../identity/roles.decorator';
 import { RolesGuard } from '../identity/roles.guard';
 import { SessionAuthGuard } from '../identity/session-auth.guard';
 import { Idempotent } from '../../platform/http/idempotency.interceptor';
+import { RateLimit } from '../../platform/http/rate-limit.guard';
+import { RateLimitGuard } from '../../platform/http/rate-limit.guard';
 import { AcceptInvitationDto, CreateInvitationDto } from './dto/invitations.dto';
 import { InvitationsService } from './invitations.service';
 import type { InvitationPreview, InvitationSummary } from './invitations.service';
@@ -32,7 +34,8 @@ export class InvitationsController {
 
   @Post()
   @Idempotent()
-  @UseGuards(SessionAuthGuard, RolesGuard)
+  @UseGuards(RateLimitGuard, SessionAuthGuard, RolesGuard)
+  @RateLimit({ bucket: 'invitation-create', limit: 20, windowMs: 60_000 })
   @Roles('CONTRACTOR_ADMIN', 'PROJECT_MANAGER')
   create(
     @CurrentAuth() auth: AuthContext,
@@ -60,12 +63,16 @@ export class InvitationsController {
   }
 
   @Get(':token/preview')
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ bucket: 'invitation-preview', limit: 30, windowMs: 60_000 })
   preview(@Param('token') token: string): Promise<InvitationPreview> {
     return this.invitations.preview(token);
   }
 
   @Post('accept')
   @HttpCode(200)
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ bucket: 'invitation-accept', limit: 10, windowMs: 60_000 })
   async accept(
     @Body() dto: AcceptInvitationDto,
     @Req() request: Request,

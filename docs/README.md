@@ -43,6 +43,7 @@ Situpay adalah **construction progress billing & financial operations** untuk ko
 | `15-acceptance.md` | Traceability & skenario acceptance (semua Rencana) | draft |
 | `16-runbook.md` | Lokal, deploy, rollback, insiden | draft |
 | `17-case-study.md` | Kerangka case study; belum ada hasil | draft |
+| `18-security-report.md` | Bukti & hasil security test suite | terverifikasi Sprint 11 |
 | `99-references.md` | Sumber regulasi, standar, kompetitor, teknis | draft |
 | `adr/` | Keputusan teknis (0001–0013) | accepted |
 
