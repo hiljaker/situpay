@@ -256,6 +256,14 @@ export default function SovEditorPage() {
         >
           Impor CSV/XLSX
         </Button>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/policy`}
+          variant="outlined"
+          size="small"
+        >
+          Kebijakan kontrak
+        </Button>
       </Stack>
 
       {draft ? (

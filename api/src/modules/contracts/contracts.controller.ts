@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { Idempotent } from '../../platform/http/idempotency.interceptor';
 import { CurrentAuth } from '../identity/current-auth.decorator';
 import type { AuthContext } from '../identity/auth.types';
@@ -7,7 +17,13 @@ import { RolesGuard } from '../identity/roles.guard';
 import { SessionAuthGuard } from '../identity/session-auth.guard';
 import { ContractsService } from './contracts.service';
 import type { ContractVersionView, ContractView } from './contracts.service';
-import { ActivateContractDto, CreateContractDto, UpdateContractDto } from './dto/contracts.dto';
+import {
+  ActivateContractDto,
+  CreateContractDto,
+  UpdateContractDto,
+  ValidatePolicyDto,
+} from './dto/contracts.dto';
+import type { PolicyEvaluation } from '../../domain/policy';
 
 const CONTRACTOR_READ_ROLES = [
   'CONTRACTOR_ADMIN',
@@ -50,6 +66,28 @@ export class ContractsController {
     @Body() dto: UpdateContractDto,
   ): Promise<ContractView> {
     return this.contracts.update(auth, contractId, dto);
+  }
+
+  @Get('contracts/:contractId/draft/policy-validation')
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles('CONTRACTOR_ADMIN', 'QS_ENGINEER')
+  getPolicyValidation(
+    @CurrentAuth() auth: AuthContext,
+    @Param('contractId') contractId: string,
+  ): Promise<PolicyEvaluation> {
+    return this.contracts.validateDraftPolicy(auth, contractId, {});
+  }
+
+  @Post('contracts/:contractId/draft/policy-validation')
+  @HttpCode(200)
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles('CONTRACTOR_ADMIN', 'QS_ENGINEER')
+  validatePolicy(
+    @CurrentAuth() auth: AuthContext,
+    @Param('contractId') contractId: string,
+    @Body() dto: ValidatePolicyDto,
+  ): Promise<PolicyEvaluation> {
+    return this.contracts.validateDraftPolicy(auth, contractId, dto);
   }
 
   @Post('contracts/:contractId/activate')

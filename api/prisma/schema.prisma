@@ -360,3 +360,18 @@ model SovImport {
   @@index([contractId, fileHash])
   @@map("sov_imports")
 }
+
+model PolicyPreset {
+  id             String   @id @default(uuid()) @db.Uuid
+  code           String   @unique @db.VarChar(64)
+  name           String   @db.VarChar(200)
+  organizationId String?  @map("organization_id") @db.Uuid
+  isBuiltin      Boolean  @default(false) @map("is_builtin")
+  config         Json
+  createdByUserId String? @map("created_by_user_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([organizationId])
+  @@map("policy_presets")
+}

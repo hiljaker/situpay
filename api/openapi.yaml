@@ -835,6 +835,172 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/contracts/{contractId}/draft/policy-validation:
+    get:
+      tags: [Contracts]
+      operationId: getDraftPolicyValidation
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Evaluasi kebijakan draft yang tersimpan pada kontrak
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyEvaluation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    post:
+      tags: [Contracts]
+      operationId: validateDraftPolicy
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                policy:
+                  type: object
+                  additionalProperties: true
+                  description: Kebijakan parsial atau penuh; digabung dengan preset dasar
+                baselineContractSum:
+                  type: integer
+                  minimum: 1
+                  description: Default nilai kontrak draft saat ini
+      responses:
+        '200':
+          description: Hasil evaluasi (valid true/false) dengan detail pelanggaran bila tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyEvaluation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/policy-presets:
+    get:
+      tags: [Contracts]
+      operationId: listPolicyPresets
+      responses:
+        '200':
+          description: Preset bawaan dan preset custom organisasi aktif
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PolicyPreset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Contracts]
+      operationId: createPolicyPreset
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, basePresetCode]
+              properties:
+                code:
+                  type: string
+                  pattern: '^[A-Z][A-Z0-9_]{2,63}$'
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+                basePresetCode:
+                  type: string
+                  enum: [PRIVATE_DEFAULT, GOVERNMENT_PERPRE46_2025]
+                policy:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '201':
+          description: Preset custom dibuat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyPreset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/policy-presets/{presetId}:
+    patch:
+      tags: [Contracts]
+      operationId: updatePolicyPreset
+      parameters:
+        - $ref: '#/components/parameters/PresetId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 200
+                policy:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: Preset custom diperbarui
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyPreset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Contracts]
+      operationId: deletePolicyPreset
+      parameters:
+        - $ref: '#/components/parameters/PresetId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '204':
+          description: Preset custom dihapus
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/v1/contracts/{contractId}/activate:
     post:
       tags: [Contracts]
@@ -1024,6 +1190,13 @@ components:
         format: uuid
     ContractId:
       name: contractId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PresetId:
+      name: presetId
       in: path
       required: true
       schema:
@@ -1433,5 +1606,119 @@ components:
           type: string
           minLength: 8
           maxLength: 128
+    ContractPolicy:
+      type: object
+      description: Snapshot kebijakan kontrak tervalidasi (schema v1, persentase dalam basis poin).
+      additionalProperties: true
+      required:
+        [
+          schemaVersion,
+          presetCode,
+          advance,
+          retention,
+          tax,
+          paymentTermsDays,
+          penalty,
+          variationCap,
+          rounding,
+        ]
+      properties:
+        schemaVersion:
+          type: integer
+          enum: [1]
+        presetCode:
+          type: string
+          enum: [PRIVATE_DEFAULT, GOVERNMENT_PERPRE46_2025]
+        providerCategory:
+          type: [string, 'null']
+          description: UMK | NON_UMK | KONSULTAN | MULTIYEAR
+        advance:
+          type: object
+          additionalProperties: true
+        retention:
+          type: object
+          additionalProperties: true
+        tax:
+          type: object
+          additionalProperties: true
+        paymentTermsDays:
+          type: integer
+          minimum: 0
+          maximum: 180
+        penalty:
+          type: object
+          additionalProperties: true
+        variationCap:
+          type: object
+          additionalProperties: true
+        rounding:
+          type: string
+          enum: [PER_LINE_HALF_UP]
+    PolicyPreset:
+      type: object
+      required:
+        [
+          id,
+          code,
+          name,
+          isBuiltin,
+          organizationId,
+          basePresetCode,
+          policy,
+          governmentLimits,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        isBuiltin:
+          type: boolean
+        organizationId:
+          type: [string, 'null']
+          format: uuid
+        basePresetCode:
+          type: string
+          enum: [PRIVATE_DEFAULT, GOVERNMENT_PERPRE46_2025]
+        policy:
+          $ref: '#/components/schemas/ContractPolicy'
+        governmentLimits:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    PolicyEvaluation:
+      type: object
+      required: [valid, policy, code, message, details]
+      properties:
+        valid:
+          type: boolean
+        policy:
+          oneOf:
+            - $ref: '#/components/schemas/ContractPolicy'
+            - type: 'null'
+        code:
+          type: [string, 'null']
+          description: POLICY_INVALID | POLICY_PRESET_VIOLATION
+        message:
+          type: [string, 'null']
+        details:
+          type: array
+          items:
+            oneOf:
+              - type: string
+              - type: object
+                additionalProperties: true
 security:
   - cookieAuth: []

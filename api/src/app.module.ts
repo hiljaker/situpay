@@ -13,6 +13,7 @@ import { IdentityModule } from './modules/identity/auth.module';
 import { InvitationsModule } from './modules/invitations/invitations.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
+import { PolicyPresetsModule } from './modules/policy-presets/policy-presets.module';
 import { ProjectsModule } from './modules/projects/projects.module';
 
 @Module({
@@ -32,6 +33,7 @@ import { ProjectsModule } from './modules/projects/projects.module';
     InvitationsModule,
     ProjectsModule,
     ContractsModule,
+    PolicyPresetsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: CsrfGuard }],

@@ -4,12 +4,20 @@ import { ApiError } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../identity/auth.types';
+import {
+  advancePercentBp,
+  computeAdvanceAmount,
+  evaluatePolicy,
+  mergePolicyPatch,
+  normalizePolicy,
+} from '../../domain/policy';
+import type { ContractPolicy, PolicyEvaluation } from '../../domain/policy';
 import type {
   ActivateContractDto,
   CreateContractDto,
   UpdateContractDto,
+  ValidatePolicyDto,
 } from './dto/contracts.dto';
-import { advancePercentBp, computeAdvanceAmount, validatePolicyBasics } from './policy.validator';
 
 export interface ContractVersionView {
   id: string;
@@ -67,6 +75,11 @@ function toMoney(value: bigint): number {
   return Number(value);
 }
 
+// ContractPolicy is a plain JSON object; Prisma's InputJsonObject requires an index signature.
+function policyJson(policy: ContractPolicy): Prisma.InputJsonObject {
+  return policy as unknown as Prisma.InputJsonObject;
+}
+
 @Injectable()
 export class ContractsService {
   constructor(
@@ -91,7 +104,9 @@ export class ContractsService {
     }
 
     const dates = this.validateDates(dto.startDate, dto.plannedCompletionDate);
-    const policy = validatePolicyBasics(dto.policy ?? {});
+    const policy = normalizePolicy(dto.policy ?? {}, {
+      baselineContractSum: BigInt(dto.baselineContractSum),
+    });
 
     try {
       const contract = await this.prisma.$transaction(async (tx) => {
@@ -113,7 +128,7 @@ export class ContractsService {
             contractId: created.id,
             versionNo: 0,
             contractSum: created.baselineContractSum,
-            policy: policy as Prisma.InputJsonObject,
+            policy: policyJson(policy),
             effectiveDate: dates.startDate,
           },
         });
@@ -163,20 +178,26 @@ export class ContractsService {
     const startDateValue = dto.startDate ?? toDateOnly(contract.startDate);
     const plannedValue = dto.plannedCompletionDate ?? toDateOnly(contract.plannedCompletionDate);
     const dates = this.validateDates(startDateValue, plannedValue);
-    const policy =
-      dto.policy !== undefined
-        ? validatePolicyBasics(dto.policy)
-        : validatePolicyBasics(baseVersion.policy);
     const baselineContractSum = BigInt(
       dto.baselineContractSum ?? toMoney(contract.baselineContractSum),
     );
+    // Patch merges over the current snapshot so partial updates keep untouched fields
+    // (e.g. government providerCategory). Re-validate the merged result against the new sum.
+    const policyInput =
+      dto.policy !== undefined
+        ? mergePolicyPatch(
+            normalizePolicy(baseVersion.policy, { allowIncompletePreset: true }),
+            dto.policy,
+          )
+        : baseVersion.policy;
+    const policy = normalizePolicy(policyInput, { baselineContractSum });
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await tx.contractVersion.update({
         where: { id: baseVersion.id },
         data: {
           contractSum: baselineContractSum,
-          policy: policy as Prisma.InputJsonObject,
+          policy: policyJson(policy),
           effectiveDate: dates.startDate,
         },
       });
@@ -315,7 +336,9 @@ export class ContractsService {
           'Versi baseline kontrak tidak ditemukan',
         );
       }
-      const policy = validatePolicyBasics(baseVersion.policy);
+      const policy = normalizePolicy(baseVersion.policy, {
+        baselineContractSum: contract.baselineContractSum,
+      });
       const percent = advancePercentBp(policy);
       const advanceAmount = computeAdvanceAmount(contract.baselineContractSum, percent);
       const now = new Date();
@@ -354,6 +377,33 @@ export class ContractsService {
     });
 
     return this.get(auth, contractId);
+  }
+
+  async validateDraftPolicy(
+    auth: AuthContext,
+    contractId: string,
+    dto: ValidatePolicyDto,
+  ): Promise<PolicyEvaluation> {
+    const contract = await this.prisma.contract.findFirst({
+      where: { id: contractId, contractorOrgId: auth.organizationId },
+      include: { versions: { where: { versionNo: 0 } } },
+    });
+    if (!contract) {
+      throw ApiError.notFound('Kontrak tidak ditemukan');
+    }
+    if (contract.status !== 'DRAFT') {
+      throw ApiError.conflict('CONTRACT_NOT_DRAFT', 'Hanya kontrak draft yang dapat divalidasi');
+    }
+    const baseVersion = contract.versions[0];
+    if (!baseVersion) {
+      throw ApiError.conflict('CONTRACT_STATE_CONFLICT', 'Versi baseline kontrak tidak ditemukan');
+    }
+    const baselineContractSum = BigInt(
+      dto.baselineContractSum ?? toMoney(contract.baselineContractSum),
+    );
+    return evaluatePolicy(dto.policy !== undefined ? dto.policy : baseVersion.policy, {
+      baselineContractSum,
+    });
   }
 
   private validateDates(
