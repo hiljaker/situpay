@@ -591,6 +591,7 @@ model PaymentApplication {
   contract          Contract                 @relation(fields: [contractId], references: [id], onDelete: Cascade)
   period            BillingPeriod            @relation(fields: [periodId], references: [id], onDelete: Restrict)
   revisions         PaymentApplicationRevision[]
+  certificates      PaymentCertificate[]
 
   @@unique([contractId, number])
   @@index([contractId, periodId, status])
@@ -613,6 +614,7 @@ model PaymentApplicationRevision {
   measurement       ProgressMeasurement @relation(fields: [measurementId], references: [id], onDelete: Restrict)
   lines             ApplicationLine[]
   adjustments       ApplicationAdjustment[]
+  certificate       PaymentCertificate?
 
   @@unique([applicationId, revisionNo])
   @@map("payment_application_revisions")
@@ -681,40 +683,71 @@ model ProgressMeasurementLine {
 }
 
 model PaymentCertificate {
-  id                String                 @id @default(uuid()) @db.Uuid
-  contractId        String                 @map("contract_id") @db.Uuid
-  contractVersionId String?                @map("contract_version_id") @db.Uuid
-  kind              PaymentCertificateKind @default(PROGRESS)
-  certificateNo     String                 @map("certificate_no") @db.VarChar(80)
-  issueDate         DateTime               @map("issue_date") @db.Date
-  netPayable        BigInt                 @default(0) @map("net_payable")
-  taxRuleSetId      String?                @map("tax_rule_set_id") @db.Uuid
-  ppnRateBp         Int?                   @map("ppn_rate_bp")
-  ppnDppFactorNum   Int?                   @map("ppn_dpp_factor_num")
-  ppnDppFactorDen   Int?                   @map("ppn_dpp_factor_den")
-  pphCategory       String?                @map("pph_category") @db.VarChar(32)
-  pphRateBp         Int?                   @map("pph_rate_bp")
-  createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
-  contract          Contract               @relation(fields: [contractId], references: [id], onDelete: Cascade)
-  taxRuleSet        TaxRuleSet?            @relation(fields: [taxRuleSetId], references: [id], onDelete: Restrict)
-  lines             CertificateLine[]
-  allocations       PaymentAllocation[]
-  referencedByAdjustments ApplicationAdjustment[] @relation("AdjustmentReferenceCertificate")
+  id                          String                 @id @default(uuid()) @db.Uuid
+  contractId                  String                 @map("contract_id") @db.Uuid
+  contractVersionId           String?                @map("contract_version_id") @db.Uuid
+  periodId                    String?                @map("period_id") @db.Uuid
+  applicationId               String?                @map("application_id") @db.Uuid
+  applicationRevisionId       String?                @unique @map("application_revision_id") @db.Uuid
+  previousCertificateId       String?                @map("previous_certificate_id") @db.Uuid
+  kind                        PaymentCertificateKind @default(PROGRESS)
+  certificateNo               String                 @map("certificate_no") @db.VarChar(80)
+  invoiceNo                   String?                @map("invoice_no") @db.VarChar(80)
+  issueDate                   DateTime               @map("issue_date") @db.Date
+  dueDate                     DateTime?              @map("due_date") @db.Date
+  certifiedByUserId           String?                @map("certified_by_user_id") @db.Uuid
+  issuedByUserId              String?                @map("issued_by_user_id") @db.Uuid
+  currentWorkValue            BigInt                 @default(0) @map("current_work_value")
+  advanceRecovery             BigInt                 @default(0) @map("advance_recovery")
+  retentionWithheld           BigInt                 @default(0) @map("retention_withheld")
+  retentionCapBasisContractSum BigInt?               @map("retention_cap_basis_contract_sum")
+  retentionCapAmount          BigInt?                @map("retention_cap_amount")
+  adjustmentsInDpp            BigInt                 @default(0) @map("adjustments_in_dpp")
+  invoiceDpp                  BigInt                 @default(0) @map("invoice_dpp")
+  ppnBase                     BigInt                 @default(0) @map("ppn_base")
+  ppnAmount                   BigInt                 @default(0) @map("ppn_amount")
+  pphBase                     BigInt                 @default(0) @map("pph_base")
+  pphAmount                   BigInt                 @default(0) @map("pph_amount")
+  ppnChargedToOwner           BigInt                 @default(0) @map("ppn_charged_to_owner")
+  pphDeducted                 BigInt                 @default(0) @map("pph_deducted")
+  adjustmentsPostTax          BigInt                 @default(0) @map("adjustments_post_tax")
+  netPayable                  BigInt                 @default(0) @map("net_payable")
+  taxRuleSetId                String?                @map("tax_rule_set_id") @db.Uuid
+  ppnRateBp                   Int?                   @map("ppn_rate_bp")
+  ppnDppFactorNum             Int?                   @map("ppn_dpp_factor_num")
+  ppnDppFactorDen             Int?                   @map("ppn_dpp_factor_den")
+  pphCategory                 String?                @map("pph_category") @db.VarChar(32)
+  pphRateBp                   Int?                   @map("pph_rate_bp")
+  snapshot                    Json?
+  createdAt                   DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  contract                    Contract               @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  application                 PaymentApplication?    @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  applicationRevision         PaymentApplicationRevision? @relation(fields: [applicationRevisionId], references: [id], onDelete: Restrict)
+  taxRuleSet                  TaxRuleSet?            @relation(fields: [taxRuleSetId], references: [id], onDelete: Restrict)
+  lines                       CertificateLine[]
+  allocations                 PaymentAllocation[]
+  referencedByAdjustments     ApplicationAdjustment[] @relation("AdjustmentReferenceCertificate")
 
   @@unique([contractId, certificateNo])
+  @@unique([contractId, invoiceNo])
   @@index([contractId, kind, issueDate])
   @@map("payment_certificates")
 }
 
 model CertificateLine {
-  id                String             @id @default(uuid()) @db.Uuid
-  certificateId     String             @map("certificate_id") @db.Uuid
-  sovItemId         String             @map("sov_item_id") @db.Uuid
-  certifiedCumQty   Decimal?           @map("certified_cum_qty") @db.Decimal(18, 4)
-  certifiedCumBp    Int?               @map("certified_cum_bp")
-  certifiedCumValue BigInt             @default(0) @map("certified_cum_value")
-  certificate       PaymentCertificate @relation(fields: [certificateId], references: [id], onDelete: Cascade)
-  sovItem           SovItem            @relation(fields: [sovItemId], references: [id], onDelete: Restrict)
+  id                     String             @id @default(uuid()) @db.Uuid
+  certificateId          String             @map("certificate_id") @db.Uuid
+  sovItemId              String             @map("sov_item_id") @db.Uuid
+  prevCertifiedCumQty    Decimal?           @map("prev_certified_cum_qty") @db.Decimal(18, 4)
+  prevCertifiedCumBp     Int?               @map("prev_certified_cum_bp")
+  prevCertifiedCumValue  BigInt             @default(0) @map("prev_certified_cum_value")
+  certifiedCumQty        Decimal?           @map("certified_cum_qty") @db.Decimal(18, 4)
+  certifiedCumBp         Int?               @map("certified_cum_bp")
+  certifiedCumValue      BigInt             @default(0) @map("certified_cum_value")
+  currentValue           BigInt             @default(0) @map("current_value")
+  note                   String?            @db.VarChar(500)
+  certificate            PaymentCertificate @relation(fields: [certificateId], references: [id], onDelete: Cascade)
+  sovItem                SovItem            @relation(fields: [sovItemId], references: [id], onDelete: Restrict)
 
   @@unique([certificateId, sovItemId])
   @@map("certificate_lines")

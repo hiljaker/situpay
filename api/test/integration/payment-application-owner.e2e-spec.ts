@@ -500,7 +500,7 @@ describe('Payment application owner review & certification (e2e)', () => {
       prisma.advanceLedgerEntry.count(),
       prisma.retentionLedgerEntry.count(),
     ]);
-    expect(entryCountsBefore).toEqual([1, 1, 0]);
+    expect(entryCountsBefore).toEqual([2, 2, 1]);
   });
 
   it('handles owner REQUEST_CHANGES with revision & re-approval, and REJECT with saved reason', async () => {
