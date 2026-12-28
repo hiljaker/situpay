@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Testing / tooling
+.playwright/
+test-results/
+playwright-report/
+blob-report/
+*.lcov
+
+# Prisma
+prisma/*.db
+
+# Temporary
+tmp/
+.cache/
