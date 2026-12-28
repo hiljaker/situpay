@@ -4,6 +4,8 @@ import { quantityTimesRateToRupiah, roundDivHalfUp } from '../../domain/money';
 import { normalizePolicy } from '../../domain/policy';
 import { ApiError, type ErrorDetail } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
+import { ApprovalsService } from '../approvals/approvals.service';
+import type { ApprovalRequestView } from '../approvals/approvals.service';
 import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../identity/auth.types';
 import type {
@@ -250,6 +252,7 @@ export class ChangeOrdersService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly sequences: NumberSequenceService,
+    private readonly approvals: ApprovalsService,
   ) {}
 
   async create(
@@ -408,6 +411,85 @@ export class ChangeOrdersService {
     return this.toView(updated);
   }
 
+  async submit(auth: AuthContext, changeOrderId: string): Promise<ApprovalRequestView> {
+    const existing = await this.findAccessible(auth, changeOrderId);
+    if (existing.status !== 'DRAFT' && existing.status !== 'CHANGES_REQUESTED') {
+      throw ApiError.conflict(
+        'CHANGE_ORDER_NOT_SUBMITTABLE',
+        `Addendum berstatus ${existing.status} tidak dapat diajukan ke approval`,
+      );
+    }
+    const requestId = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.changeOrder.findFirst({
+        where: { id: existing.id },
+        include: {
+          contract: { select: { id: true, status: true } },
+          lines: { orderBy: LINE_ORDER },
+        },
+      });
+      if (!order) {
+        throw ApiError.notFound('Addendum tidak ditemukan');
+      }
+      if (order.contract.status !== 'ACTIVE') {
+        throw ApiError.conflict(
+          'CONTRACT_NOT_ACTIVE',
+          'Addendum hanya dapat diajukan untuk kontrak aktif',
+        );
+      }
+      if (order.lines.length === 0) {
+        throw ApiError.conflict('EMPTY_ADDENDUM', 'Addendum membutuhkan minimal satu baris');
+      }
+      const existingCodes = await tx.sovItem.findMany({
+        where: {
+          contractId: order.contractId,
+          code: { in: order.lines.map((line) => line.sovCode) },
+        },
+        select: { code: true },
+      });
+      if (existingCodes.length > 0) {
+        throw ApiError.conflict(
+          'SOV_CODE_CONFLICT',
+          'Kode item SOV sudah dipakai pada kontrak ini',
+          [
+            {
+              field: 'lines',
+              reason: 'already_used_in_contract',
+              code: existingCodes[0]?.code ?? '',
+            },
+          ],
+        );
+      }
+      await tx.changeOrder.update({
+        where: { id: order.id },
+        data: { status: 'INTERNAL_REVIEW', submittedAt: new Date() },
+      });
+      const approval = await this.approvals.requestApproval(
+        {
+          organizationId: auth.organizationId,
+          entityType: 'CHANGE_ORDER',
+          entityId: order.id,
+        },
+        tx,
+      );
+      await this.audit.record({
+        auth,
+        entityType: 'ChangeOrder',
+        entityId: order.id,
+        action: 'change_order.submitted',
+        summary: `Addendum ${order.number} diajukan ke approval internal`,
+        metadata: {
+          contractId: order.contractId,
+          approvalRequestId: approval.id,
+          approvalRevisionNo: approval.revisionNo,
+          editRevisionNo: order.revisionNo,
+        },
+        client: tx,
+      });
+      return approval.id;
+    });
+    return this.approvals.get(auth, requestId);
+  }
+
   async cancel(auth: AuthContext, changeOrderId: string): Promise<ChangeOrderView> {
     const existing = await this.findAccessible(auth, changeOrderId);
     if (!CANCELLABLE_STATUSES.includes(existing.status)) {
@@ -416,18 +498,46 @@ export class ChangeOrdersService {
         `Addendum berstatus ${existing.status} tidak dapat dibatalkan`,
       );
     }
-    const cancelled = await this.prisma.changeOrder.update({
-      where: { id: existing.id },
-      data: { status: 'CANCELLED', cancelledAt: new Date() },
-      include: { lines: { orderBy: LINE_ORDER } },
-    });
-    await this.audit.record({
-      auth,
-      entityType: 'ChangeOrder',
-      entityId: cancelled.id,
-      action: 'change_order.cancelled',
-      summary: `Addendum ${cancelled.number} dibatalkan`,
-      metadata: { contractId: cancelled.contractId },
+    const cancelled = await this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const order = await tx.changeOrder.update({
+        where: { id: existing.id },
+        data: { status: 'CANCELLED', cancelledAt: now },
+        include: { lines: { orderBy: LINE_ORDER } },
+      });
+      const openRequests = await tx.approvalRequest.findMany({
+        where: {
+          organizationId: auth.organizationId,
+          entityType: 'CHANGE_ORDER',
+          entityId: order.id,
+          status: 'IN_PROGRESS',
+        },
+        select: { id: true },
+      });
+      if (openRequests.length > 0) {
+        const requestIds = openRequests.map((request) => request.id);
+        await tx.approvalStep.updateMany({
+          where: { requestId: { in: requestIds }, status: 'PENDING' },
+          data: { status: 'SKIPPED' },
+        });
+        await tx.approvalRequest.updateMany({
+          where: { id: { in: requestIds } },
+          data: { status: 'CANCELLED', closedAt: now },
+        });
+      }
+      await this.audit.record({
+        auth,
+        entityType: 'ChangeOrder',
+        entityId: order.id,
+        action: 'change_order.cancelled',
+        summary: `Addendum ${order.number} dibatalkan`,
+        metadata: {
+          contractId: order.contractId,
+          cancelledApprovalRequestIds: openRequests.map((request) => request.id),
+        },
+        client: tx,
+      });
+      return order;
     });
     return this.toView(cancelled);
   }

@@ -1,4 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Idempotent } from '../../platform/http/idempotency.interceptor';
+import type { ApprovalRequestView } from '../approvals/approvals.service';
 import { CurrentAuth } from '../identity/current-auth.decorator';
 import type { AuthContext } from '../identity/auth.types';
 import { Roles } from '../identity/roles.decorator';
@@ -69,6 +71,17 @@ export class ChangeOrdersController {
     @Body() dto: UpdateChangeOrderDto,
   ): Promise<ChangeOrderView> {
     return this.changeOrders.update(auth, changeOrderId, dto);
+  }
+
+  @Post('change-orders/:changeOrderId/submit')
+  @Idempotent()
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles('QS_ENGINEER', 'PROJECT_MANAGER')
+  submit(
+    @CurrentAuth() auth: AuthContext,
+    @Param('changeOrderId') changeOrderId: string,
+  ): Promise<ApprovalRequestView> {
+    return this.changeOrders.submit(auth, changeOrderId);
   }
 
   @Post('change-orders/:changeOrderId/cancel')

@@ -835,6 +835,126 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/change-orders/{changeOrderId}/submit:
+    post:
+      tags: [Contracts]
+      operationId: submitChangeOrder
+      parameters:
+        - $ref: '#/components/parameters/ChangeOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Addendum diajukan ke approval internal (siklus baru mulai langkah 1)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/approvals:
+    get:
+      tags: [Contracts]
+      operationId: listApprovals
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, all]
+            default: pending
+          description: pending = antrean langkah saat ini sesuai role; all = semua request di organisasi
+      responses:
+        '200':
+          description: Daftar approval request (diperkaya ringkasan entity)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ApprovalRequestView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/approvals/{requestId}:
+    get:
+      tags: [Contracts]
+      operationId: getApproval
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Detail approval request beserta langkah-langkah
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/approvals/{requestId}/steps/{stepNo}/decision:
+    post:
+      tags: [Contracts]
+      operationId: decideApprovalStep
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - name: stepNo
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [APPROVE, REQUEST_CHANGES, REJECT]
+                comment:
+                  type: string
+                  maxLength: 2000
+                  description: Wajib untuk REQUEST_CHANGES dan REJECT
+      responses:
+        '200':
+          description: Keputusan tersimpan; langkah terakhir APPROVE memanggil transisi domain
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: APPROVAL_STALE, FOUR_EYES_VIOLATION, atau konflik transisi domain
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/contracts/{contractId}/change-orders:
     post:
       tags: [Contracts]
@@ -1346,6 +1466,13 @@ components:
         format: uuid
     ChangeOrderId:
       name: changeOrderId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RequestId:
+      name: requestId
       in: path
       required: true
       schema:
@@ -2023,5 +2150,78 @@ components:
           enum: [OK, WARN, BLOCK]
         warning:
           type: [string, 'null']
+    ApprovalStepView:
+      type: object
+      required: [id, stepNo, requiredRole, status, decidedByUserId, decidedAt, comment]
+      properties:
+        id:
+          type: string
+          format: uuid
+        stepNo:
+          type: integer
+        requiredRole:
+          type: string
+          enum: [PROJECT_MANAGER, FINANCE_AR]
+        status:
+          type: string
+          enum: [PENDING, APPROVED, CHANGES_REQUESTED, REJECTED, SKIPPED]
+        decidedByUserId:
+          type: [string, 'null']
+        decidedAt:
+          type: [string, 'null']
+          format: date-time
+        comment:
+          type: [string, 'null']
+    ApprovalRequestView:
+      type: object
+      required:
+        [
+          id,
+          organizationId,
+          entityType,
+          entityId,
+          status,
+          currentStepNo,
+          revisionNo,
+          createdAt,
+          closedAt,
+          steps,
+          entity,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        organizationId:
+          type: string
+          format: uuid
+        entityType:
+          type: string
+          enum: [PAYMENT_APPLICATION, CHANGE_ORDER]
+        entityId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [IN_PROGRESS, APPROVED, CHANGES_REQUESTED, REJECTED, CANCELLED]
+        currentStepNo:
+          type: integer
+        revisionNo:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: [string, 'null']
+          format: date-time
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalStepView'
+        entity:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
 security:
   - cookieAuth: []

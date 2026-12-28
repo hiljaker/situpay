@@ -270,6 +270,33 @@ enum ChangeOrderStatus {
   CANCELLED
 }
 
+
+enum ApprovalEntityType {
+  PAYMENT_APPLICATION
+  CHANGE_ORDER
+}
+
+enum ApprovalStatus {
+  IN_PROGRESS
+  APPROVED
+  CHANGES_REQUESTED
+  REJECTED
+  CANCELLED
+}
+
+enum ApprovalStepRole {
+  PROJECT_MANAGER
+  FINANCE_AR
+}
+
+enum ApprovalStepStatus {
+  PENDING
+  APPROVED
+  CHANGES_REQUESTED
+  REJECTED
+  SKIPPED
+}
+
 model Contract {
   id                      String                @id @default(uuid()) @db.Uuid
   projectId               String                @map("project_id") @db.Uuid
@@ -429,4 +456,36 @@ model ChangeOrderLine {
 
   @@unique([changeOrderId, sovCode])
   @@map("change_order_lines")
+}
+
+model ApprovalRequest {
+  id             String             @id @default(uuid()) @db.Uuid
+  organizationId String             @map("organization_id") @db.Uuid
+  entityType     ApprovalEntityType @map("entity_type")
+  entityId       String             @map("entity_id") @db.Uuid
+  status         ApprovalStatus     @default(IN_PROGRESS)
+  currentStepNo  Int                @default(1) @map("current_step_no")
+  revisionNo     Int                @default(1) @map("revision_no")
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  closedAt       DateTime?          @map("closed_at") @db.Timestamptz(6)
+  steps          ApprovalStep[]
+
+  @@unique([entityType, entityId, revisionNo])
+  @@index([organizationId, status])
+  @@map("approval_requests")
+}
+
+model ApprovalStep {
+  id              String             @id @default(uuid()) @db.Uuid
+  requestId       String             @map("request_id") @db.Uuid
+  stepNo          Int                @map("step_no")
+  requiredRole    ApprovalStepRole   @map("required_role")
+  status          ApprovalStepStatus @default(PENDING)
+  decidedByUserId String?            @map("decided_by_user_id") @db.Uuid
+  decidedAt       DateTime?          @map("decided_at") @db.Timestamptz(6)
+  comment         String?            @db.Text
+  request         ApprovalRequest    @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, stepNo])
+  @@map("approval_steps")
 }

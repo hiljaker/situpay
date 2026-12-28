@@ -26,11 +26,12 @@ export interface ApiRequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
   signal?: AbortSignal;
+  headers?: Record<string, string>;
 }
 
 export async function apiFetch<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
 
   if (method !== 'GET') {
     headers['X-Requested-With'] = 'situpay-web';
@@ -85,6 +86,14 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
   }
 
   return payload as T;
+}
+
+export function createIdempotencyKey(prefix = 'idem'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  const random = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  return `${prefix}-${Date.now()}-${random}`;
 }
 
 export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {

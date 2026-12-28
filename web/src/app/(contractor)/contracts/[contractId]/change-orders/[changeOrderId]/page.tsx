@@ -15,7 +15,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { ApiClientError, apiFetch, createIdempotencyKey } from '@/lib/api';
 import {
   CHANGE_ORDER_STATUS_LABELS,
   computeLivePreview,
@@ -184,6 +184,37 @@ export default function ChangeOrderDetailPage() {
       setApiError({
         message:
           error instanceof ApiClientError ? error.message : 'Draft addendum tidak dapat disimpan.',
+        details: formatApiDetails(error instanceof ApiClientError ? error.details : undefined),
+      });
+    },
+  });
+
+  const submitMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<{ id: string; revisionNo: number }>(
+        `/api/v1/change-orders/${changeOrderId}/submit`,
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': createIdempotencyKey('submit-co') },
+        },
+      ),
+    onSuccess: async (approval) => {
+      setApiError(null);
+      setFormErrors([]);
+      setSuccessMessage(
+        `Addendum diajukan ke approval internal (siklus ${approval.revisionNo}). Pantau di menu Approval.`,
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['change-order', changeOrderId] }),
+        queryClient.invalidateQueries({ queryKey: ['change-order-preview', changeOrderId] }),
+        queryClient.invalidateQueries({ queryKey: ['change-orders', contractId] }),
+        queryClient.invalidateQueries({ queryKey: ['approvals', 'pending'] }),
+      ]);
+    },
+    onError: (error) => {
+      setSuccessMessage(null);
+      setApiError({
+        message: error instanceof ApiClientError ? error.message : 'Addendum tidak dapat diajukan.',
         details: formatApiDetails(error instanceof ApiClientError ? error.details : undefined),
       });
     },
@@ -613,9 +644,36 @@ export default function ChangeOrderDetailPage() {
                     variant="outlined"
                     color="error"
                     onClick={handleCancel}
-                    disabled={cancelMutation.isPending || saveMutation.isPending}
+                    disabled={
+                      cancelMutation.isPending || saveMutation.isPending || submitMutation.isPending
+                    }
                   >
                     {cancelMutation.isPending ? 'Membatalkan…' : 'Batalkan addendum'}
+                  </Button>
+                ) : null}
+                {isEditable ? (
+                  <Button
+                    variant="outlined"
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          `Ajukan addendum ${order.number} ke approval internal (PM lalu Finance)?`,
+                        )
+                      ) {
+                        return;
+                      }
+                      setFormErrors([]);
+                      setApiError(null);
+                      submitMutation.mutate();
+                    }}
+                    disabled={
+                      submitMutation.isPending ||
+                      saveMutation.isPending ||
+                      cancelMutation.isPending ||
+                      draft.lines.length === 0
+                    }
+                  >
+                    {submitMutation.isPending ? 'Mengajukan…' : 'Ajukan ke approval'}
                   </Button>
                 ) : null}
               </Stack>

@@ -11,6 +11,7 @@ const navByVariant: Record<ShellVariant, { href: string; label: string }[]> = {
   public: [],
   contractor: [
     { href: '/dashboard', label: 'Dasbor' },
+    { href: '/approvals', label: 'Approval' },
     { href: '/settings/users', label: 'Pengguna' },
     { href: '/settings/policy-presets', label: 'Preset Kebijakan' },
   ],
