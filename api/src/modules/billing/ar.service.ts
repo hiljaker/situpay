@@ -3,6 +3,7 @@ import type { HandoverKind, PaymentCertificateKind } from '@prisma/client';
 import { ApiError } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import type { AuthContext } from '../identity/auth.types';
+import { toCsv } from './csv.util';
 
 export type AgingBucket = 'CURRENT' | 'D1_30' | 'D31_60' | 'D61_90' | 'D90_PLUS';
 
@@ -104,19 +105,6 @@ function agingFor(dueDate: Date, asOfStart: Date): { daysOverdue: number; bucket
     return { daysOverdue, bucket: 'D61_90' };
   }
   return { daysOverdue, bucket: 'D90_PLUS' };
-}
-
-function csvEscape(value: string | number | null): string {
-  const text = value === null ? '' : String(value);
-  if (/[",\n\r]/.test(text)) {
-    return `"${text.replace(/"/g, '""')}"`;
-  }
-  return text;
-}
-
-function toCsv(header: string[], rows: (string | number | null)[][]): string {
-  const lines = [header.join(','), ...rows.map((row) => row.map(csvEscape).join(','))];
-  return `${lines.join('\n')}\n`;
 }
 
 @Injectable()

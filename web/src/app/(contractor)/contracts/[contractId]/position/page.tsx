@@ -22,7 +22,7 @@ import {
 } from '@mui/material';
 import { useContract } from '@/api/hooks/use-contracts';
 import { useContractPosition } from '@/api/hooks/use-position';
-import { ApiClientError } from '@/lib/api';
+import { ApiClientError, apiUrl } from '@/lib/api';
 import { formatNumber, formatRupiah } from '@/lib/format';
 
 function Metric({ label, value, note }: { label: string; value: string; note?: string }) {
@@ -93,7 +93,7 @@ export default function ContractPositionPage() {
           mb: 1,
         }}
       >
-        POSISI PROYEK & UNDERBILLING
+        RINGKASAN PROYEK & UNDERBILLING
       </Typography>
       <Typography variant="h2" component="h1" sx={{ mb: 0.5 }}>
         {contract ? `${contract.number} — ${contract.title}` : 'Posisi proyek'}
@@ -153,6 +153,30 @@ export default function ContractPositionPage() {
           size="small"
         >
           Piutang & aging
+        </Button>
+        <Button
+          variant="outlined"
+          size="small"
+          component="a"
+          href={apiUrl(
+            `/api/v1/contracts/${contractId}/reports/summary?format=csv${
+              asOf.trim().length > 0 ? `&asOf=${encodeURIComponent(asOf.trim())}` : ''
+            }`,
+          )}
+        >
+          Unduh CSV ringkasan
+        </Button>
+        <Button
+          variant="outlined"
+          size="small"
+          component="a"
+          href={apiUrl(
+            `/api/v1/contracts/${contractId}/reports/underbilling?format=csv${
+              asOf.trim().length > 0 ? `&asOf=${encodeURIComponent(asOf.trim())}` : ''
+            }`,
+          )}
+        >
+          Unduh CSV underbilling
         </Button>
       </Stack>
 

@@ -1959,27 +1959,79 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/billing-summary:
+    get:
+      tags: [Billing]
+      operationId: getBillingSummary
+      description: Ringkasan proyek sampai tanggal as-of — earned vs certified vs claimed vs paid, DP tersisa, retensi ditahan, AR outstanding, underbilling total, serta item underbilling untuk kontraktor. Owner hanya menerima ringkasan (scope summary, items kosong, latestApplication null). format=csv hanya untuk peran kontraktor dengan kolom asOf,contractNumber,contractVersionNo,contractSum,earnedCum,certifiedCum,claimedCum,paidCum,retentionHeld,advanceAmount,advanceRecovered,dpRemaining,arOutstanding,unbilledWorkTotal,unbilledDeductionTotal,netUnbilled,overbillingTotal.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/AsOfQuery'
+        - $ref: '#/components/parameters/FormatQuery'
+      responses:
+        '200':
+          description: Ringkasan billing (JSON) atau CSV ringkasan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingSummaryView'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/reports/summary:
+    get:
+      tags: [Billing]
+      operationId: getBillingSummaryReport
+      description: Laporan ringkasan proyek untuk peran kontraktor (JSON/CSV). Kolom CSV sama dengan billing-summary.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/AsOfQuery'
+        - $ref: '#/components/parameters/FormatQuery'
+      responses:
+        '200':
+          description: Ringkasan billing (JSON) atau CSV ringkasan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingSummaryView'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/contracts/{contractId}/reports/underbilling:
     get:
       tags: [Billing]
       operationId: getUnderbillingReport
+      description: Laporan underbilling per item. format=csv menghasilkan kolom code,description,measurementMode,unit,itemAmount,earnedProgress,certifiedProgress,progressGap,claimedProgress,earnedCumValue,certifiedCumValue,claimedCumValue,unbilledValueSigned,underbilling,unbilledDeduction,overbillingValue,overbillingProgress.
       parameters:
         - $ref: '#/components/parameters/ContractId'
-        - name: asOf
-          in: query
-          required: false
-          schema:
-            type: string
-            pattern: '^\d{4}-\d{2}-\d{2}$'
+        - $ref: '#/components/parameters/AsOfQuery'
+        - $ref: '#/components/parameters/FormatQuery'
       responses:
         '200':
-          description: Laporan underbilling per item dan total (unbilled work, deduction, net)
+          description: Laporan underbilling per item dan total (unbilled work, deduction, net) dalam JSON atau CSV
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/UnderbillingReportView'
+            text/csv:
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/contracts/{contractId}/periods:
@@ -4299,6 +4351,61 @@ components:
             type: object
             additionalProperties: true
         adjustments:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    BillingSummaryView:
+      type: object
+      required:
+        [
+          contractId,
+          contractNumber,
+          asOf,
+          scope,
+          contractVersionNo,
+          contractSum,
+          totals,
+          latestMeasurement,
+          latestCertificate,
+          latestApplication,
+          items,
+        ]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        contractNumber:
+          type: string
+        asOf:
+          type: string
+          format: date
+        scope:
+          type: string
+          enum: [full, summary]
+        contractVersionNo:
+          type: integer
+        contractSum:
+          type: integer
+        totals:
+          type: object
+          additionalProperties: true
+        latestMeasurement:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        latestCertificate:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        latestApplication:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        items:
           type: array
           items:
             type: object

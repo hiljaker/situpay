@@ -51,6 +51,8 @@ const requiredOperations = [
   'get /api/v1/contracts/{contractId}/certificates',
   'get /api/v1/certificates/{certificateId}',
   'get /api/v1/contracts/{contractId}/position',
+  'get /api/v1/contracts/{contractId}/billing-summary',
+  'get /api/v1/contracts/{contractId}/reports/summary',
   'get /api/v1/contracts/{contractId}/reports/underbilling',
   'post /api/v1/contracts/{contractId}/periods',
   'get /api/v1/contracts/{contractId}/periods',
