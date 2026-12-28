@@ -304,6 +304,14 @@ export default function ContractPolicyPage() {
         >
           Impor SOV
         </Button>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/change-orders`}
+          variant="outlined"
+          size="small"
+        >
+          Addendum
+        </Button>
       </Stack>
 
       {!isDraft ? (

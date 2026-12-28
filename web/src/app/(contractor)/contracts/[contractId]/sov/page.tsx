@@ -264,6 +264,14 @@ export default function SovEditorPage() {
         >
           Kebijakan kontrak
         </Button>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/change-orders`}
+          variant="outlined"
+          size="small"
+        >
+          Addendum
+        </Button>
       </Stack>
 
       {draft ? (

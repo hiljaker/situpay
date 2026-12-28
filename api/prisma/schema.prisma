@@ -259,6 +259,17 @@ model NumberSequence {
   @@map("number_sequences")
 }
 
+
+enum ChangeOrderStatus {
+  DRAFT
+  INTERNAL_REVIEW
+  OWNER_REVIEW
+  CHANGES_REQUESTED
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
 model Contract {
   id                      String                @id @default(uuid()) @db.Uuid
   projectId               String                @map("project_id") @db.Uuid
@@ -283,6 +294,7 @@ model Contract {
   sovItems                SovItem[]
   imports                 SovImport[]
   advanceEntries          AdvanceLedgerEntry[]
+  changeOrders            ChangeOrder[]
 
   @@unique([contractorOrgId, number])
   @@index([projectId])
@@ -374,4 +386,47 @@ model PolicyPreset {
 
   @@index([organizationId])
   @@map("policy_presets")
+}
+
+model ChangeOrder {
+  id              String            @id @default(uuid()) @db.Uuid
+  contractId      String            @map("contract_id") @db.Uuid
+  number          String            @db.VarChar(100)
+  title           String            @db.VarChar(200)
+  reason          String            @db.Text
+  status          ChangeOrderStatus @default(DRAFT)
+  revisionNo      Int               @default(1) @map("revision_no")
+  effectiveDate   DateTime?         @map("effective_date") @db.Date
+  createdByUserId String?           @map("created_by_user_id") @db.Uuid
+  submittedAt     DateTime?         @map("submitted_at") @db.Timestamptz(6)
+  approvedAt      DateTime?         @map("approved_at") @db.Timestamptz(6)
+  rejectedAt      DateTime?         @map("rejected_at") @db.Timestamptz(6)
+  cancelledAt     DateTime?         @map("cancelled_at") @db.Timestamptz(6)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  contract        Contract          @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  lines           ChangeOrderLine[]
+
+  @@unique([contractId, number])
+  @@index([contractId, status])
+  @@map("change_orders")
+}
+
+model ChangeOrderLine {
+  id              String          @id @default(uuid()) @db.Uuid
+  changeOrderId   String          @map("change_order_id") @db.Uuid
+  sovCode         String          @map("sov_code") @db.VarChar(64)
+  description     String          @db.VarChar(500)
+  category        String?         @db.VarChar(100)
+  measurementMode MeasurementMode @map("measurement_mode")
+  unit            String?         @db.VarChar(32)
+  quantity        Decimal?        @db.Decimal(18, 4)
+  unitRate        Decimal?        @map("unit_rate") @db.Decimal(18, 2)
+  amount          BigInt
+  sortOrder       Int             @default(0) @map("sort_order")
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  changeOrder     ChangeOrder     @relation(fields: [changeOrderId], references: [id], onDelete: Cascade)
+
+  @@unique([changeOrderId, sovCode])
+  @@map("change_order_lines")
 }
