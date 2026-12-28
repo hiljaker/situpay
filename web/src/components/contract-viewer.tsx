@@ -328,6 +328,14 @@ export function ContractViewer({
             >
               PHO/FHO
             </Button>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/payments`}
+              variant="outlined"
+              size="small"
+            >
+              Pembayaran
+            </Button>
           </>
         ) : null}
       </Stack>

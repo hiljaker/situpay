@@ -138,6 +138,14 @@ export default function ContractPositionPage() {
         >
           Sertifikat & invoice
         </Button>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/payments`}
+          variant="outlined"
+          size="small"
+        >
+          Pembayaran
+        </Button>
       </Stack>
 
       <Paper sx={{ p: 2.5, mb: 3 }}>

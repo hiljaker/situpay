@@ -34,8 +34,10 @@ export const queryKeys = {
     draftSov: (contractId: string) => ['sov-draft', contractId] as const,
     position: (contractId: string, asOf: string) =>
       ['contract-position', contractId, asOf] as const,
-    advanceLedger: (contractId: string) => ['advance-ledger', contractId] as const,
+    positionPrefix: (contractId: string) => ['contract-position', contractId] as const,
+    payments: (contractId: string) => ['payments', contractId] as const,
     retentionLedger: (contractId: string) => ['retention-ledger', contractId] as const,
+    advanceLedger: (contractId: string) => ['advance-ledger', contractId] as const,
     handoverEvents: (contractId: string) => ['handover-events', contractId] as const,
     certificates: (contractId: string) => ['certificates', contractId] as const,
   },
@@ -71,6 +73,7 @@ export const queryKeys = {
   },
   certificates: {
     detail: (certificateId: string) => ['certificate', certificateId] as const,
+    all: () => ['certificate'] as const,
   },
   taxRuleSets: {
     list: () => ['tax-rule-sets'] as const,

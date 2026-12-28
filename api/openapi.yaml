@@ -1461,6 +1461,215 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/contracts/{contractId}/payments:
+    get:
+      tags: [Billing]
+      operationId: listPayments
+      description: Daftar pembayaran kontrak beserta alokasi, unallocated credit, dan status (kontraktor)
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Daftar pembayaran
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PaymentView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Billing]
+      operationId: createPayment
+      description: Mencatat pembayaran owner yang diterima kontraktor (Finance AR). Idempotent; status ACTIVE; belum mengalokasikan ke sertifikat.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, paidAt, reference, method]
+              properties:
+                amount:
+                  type: integer
+                  minimum: 1
+                paidAt:
+                  type: string
+                  format: date
+                reference:
+                  type: string
+                  maxLength: 100
+                method:
+                  type: string
+                  enum: [BANK_TRANSFER, CHEQUE, CASH, OTHER]
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        '201':
+          description: Pembayaran tercatat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: CONTRACT_STATE_CONFLICT atau IDEMPOTENCY_KEY_REUSED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/payments/{paymentId}:
+    get:
+      tags: [Billing]
+      operationId: getPayment
+      description: Detail pembayaran beserta alokasi (kontraktor)
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '200':
+          description: Detail pembayaran
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/payments/{paymentId}/allocations:
+    post:
+      tags: [Billing]
+      operationId: allocatePayment
+      description: Mengalokasikan pembayaran ke satu atau banyak sertifikat secara parsial (Finance AR). Total alokasi aktif tidak boleh melebihi sisa pembayaran maupun outstanding sertifikat. Row lock pada pembayaran dan sertifikat.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allocations]
+              properties:
+                allocations:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [certificateId, amount]
+                    properties:
+                      certificateId:
+                        type: string
+                        format: uuid
+                      amount:
+                        type: integer
+                        minimum: 1
+      responses:
+        '201':
+          description: Alokasi tersimpan; respons pembayaran terbaru dengan alokasi dan unallocated credit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: OVER_ALLOCATION atau PAYMENT_VOID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/payments/{paymentId}/void:
+    post:
+      tags: [Billing]
+      operationId: voidPayment
+      description: Menandai pembayaran VOID (Finance AR). Hanya boleh bila tidak ada alokasi aktif; pembayaran tidak dihapus.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Pembayaran VOID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: PAYMENT_HAS_ALLOCATIONS atau PAYMENT_ALREADY_VOID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/payment-allocations/{allocationId}/reverse:
+    post:
+      tags: [Billing]
+      operationId: reversePaymentAllocation
+      description: Membuat baris REVERSE baru untuk alokasi ALLOCATE (reversal penuh, alasan wajib). Tidak menghapus alokasi asal; satu alokasi hanya dapat di-reverse sekali.
+      parameters:
+        - $ref: '#/components/parameters/AllocationId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200':
+          description: Reversal tersimpan; respons pembayaran terbaru
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: ALLOCATION_ALREADY_REVERSED, ALLOCATION_NOT_REVERSIBLE, atau PAYMENT_VOID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/contracts/{contractId}/retention-ledger:
     get:
       tags: [Billing]
@@ -2624,6 +2833,20 @@ components:
         format: uuid
     HandoverEventId:
       name: eventId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PaymentId:
+      name: paymentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AllocationId:
+      name: allocationId
       in: path
       required: true
       schema:
@@ -4010,6 +4233,59 @@ components:
             type: object
             additionalProperties: true
         adjustments:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    PaymentView:
+      type: object
+      required:
+        [
+          id,
+          contractId,
+          amount,
+          paidAt,
+          reference,
+          method,
+          status,
+          createdAt,
+          allocatedAmount,
+          unallocatedCredit,
+          allocations,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        contractId:
+          type: string
+          format: uuid
+        amount:
+          type: integer
+        paidAt:
+          type: string
+          format: date
+        reference:
+          type: string
+        method:
+          type: string
+          enum: [BANK_TRANSFER, CHEQUE, CASH, OTHER]
+        note:
+          type: [string, 'null']
+        status:
+          type: string
+          enum: [ACTIVE, VOID]
+        recordedByUserId:
+          type: [string, 'null']
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        allocatedAmount:
+          type: integer
+        unallocatedCredit:
+          type: integer
+        allocations:
           type: array
           items:
             type: object
