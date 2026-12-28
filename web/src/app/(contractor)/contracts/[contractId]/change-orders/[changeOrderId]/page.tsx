@@ -368,6 +368,9 @@ export default function ChangeOrderDetailPage() {
         >
           Editor SOV
         </Button>
+        <Button component={Link} href={`/contracts/${contractId}`} variant="outlined" size="small">
+          Kontrak & versi
+        </Button>
       </Stack>
 
       {order.status === 'INTERNAL_REVIEW' ? (

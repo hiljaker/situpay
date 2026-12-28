@@ -14,11 +14,18 @@ import {
   UpdateChangeOrderDto,
 } from './dto/change-orders.dto';
 
-const CHANGE_ORDER_READ_ROLES = [
+const CHANGE_ORDER_CONTRACTOR_READ_ROLES = [
   'CONTRACTOR_ADMIN',
   'QS_ENGINEER',
   'PROJECT_MANAGER',
   'FINANCE_AR',
+] as const;
+
+// Owner portal read access is scoped in the service to non-draft addenda of active contracts.
+const CHANGE_ORDER_READ_ROLES = [
+  ...CHANGE_ORDER_CONTRACTOR_READ_ROLES,
+  'OWNER_REVIEWER',
+  'OWNER_VIEWER',
 ] as const;
 
 @Controller()
@@ -58,7 +65,7 @@ export class ChangeOrdersController {
 
   @Get('change-orders/:changeOrderId/preview')
   @UseGuards(SessionAuthGuard, RolesGuard)
-  @Roles(...CHANGE_ORDER_READ_ROLES)
+  @Roles(...CHANGE_ORDER_CONTRACTOR_READ_ROLES)
   preview(
     @CurrentAuth() auth: AuthContext,
     @Param('changeOrderId') changeOrderId: string,

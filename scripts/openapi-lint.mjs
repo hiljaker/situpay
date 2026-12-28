@@ -58,6 +58,7 @@ const requiredOperations = [
   'post /api/v1/contracts/{contractId}/activate',
   'get /api/v1/contracts/{contractId}/versions',
   'get /api/v1/contracts/{contractId}/versions/{versionNo}',
+  'get /api/v1/contracts/{contractId}/versions/{versionNo}/sov',
 ];
 
 const httpMethods = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);

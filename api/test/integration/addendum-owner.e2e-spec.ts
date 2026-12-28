@@ -760,7 +760,8 @@ describe('Addendum owner decision, contract versioning & stale drafts (e2e)', ()
     const ownerReadContractorApi = await request(app.getHttpServer())
       .get(`/api/v1/change-orders/${addendum.id}`)
       .set('Cookie', ctx.reviewer.cookie);
-    expect(ownerReadContractorApi.status).toBe(403);
+    expect(ownerReadContractorApi.status).toBe(200);
+    expect(ownerReadContractorApi.body.status).toBe('OWNER_REVIEW');
 
     const invalidBody = await ownerDecision(ctx.reviewer.cookie, addendum.id, {
       decision: 'CERTIFY',

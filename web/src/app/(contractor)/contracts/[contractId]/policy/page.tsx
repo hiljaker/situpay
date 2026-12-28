@@ -312,6 +312,9 @@ export default function ContractPolicyPage() {
         >
           Addendum
         </Button>
+        <Button component={Link} href={`/contracts/${contractId}`} variant="outlined" size="small">
+          Kontrak & versi
+        </Button>
       </Stack>
 
       {!isDraft ? (

@@ -180,6 +180,9 @@ export default function ChangeOrdersPage() {
         >
           Kebijakan kontrak
         </Button>
+        <Button component={Link} href={`/contracts/${contractId}`} variant="outlined" size="small">
+          Kontrak & versi
+        </Button>
       </Stack>
 
       {!canCreate ? (

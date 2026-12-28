@@ -16,7 +16,7 @@ import { Roles } from '../identity/roles.decorator';
 import { RolesGuard } from '../identity/roles.guard';
 import { SessionAuthGuard } from '../identity/session-auth.guard';
 import { ContractsService } from './contracts.service';
-import type { ContractVersionView, ContractView } from './contracts.service';
+import type { ContractVersionView, ContractView, VersionSovView } from './contracts.service';
 import {
   ActivateContractDto,
   CreateContractDto,
@@ -31,6 +31,9 @@ const CONTRACTOR_READ_ROLES = [
   'PROJECT_MANAGER',
   'FINANCE_AR',
 ] as const;
+
+// Owner portal read access is scoped in the service to active/closed contracts of its projects.
+const CONTRACT_READ_ROLES = [...CONTRACTOR_READ_ROLES, 'OWNER_REVIEWER', 'OWNER_VIEWER'] as const;
 
 @Controller()
 export class ContractsController {
@@ -49,7 +52,7 @@ export class ContractsController {
 
   @Get('contracts/:contractId')
   @UseGuards(SessionAuthGuard, RolesGuard)
-  @Roles(...CONTRACTOR_READ_ROLES)
+  @Roles(...CONTRACT_READ_ROLES)
   get(
     @CurrentAuth() auth: AuthContext,
     @Param('contractId') contractId: string,
@@ -104,7 +107,7 @@ export class ContractsController {
 
   @Get('contracts/:contractId/versions')
   @UseGuards(SessionAuthGuard, RolesGuard)
-  @Roles(...CONTRACTOR_READ_ROLES)
+  @Roles(...CONTRACT_READ_ROLES)
   listVersions(
     @CurrentAuth() auth: AuthContext,
     @Param('contractId') contractId: string,
@@ -114,12 +117,23 @@ export class ContractsController {
 
   @Get('contracts/:contractId/versions/:versionNo')
   @UseGuards(SessionAuthGuard, RolesGuard)
-  @Roles(...CONTRACTOR_READ_ROLES)
+  @Roles(...CONTRACT_READ_ROLES)
   getVersion(
     @CurrentAuth() auth: AuthContext,
     @Param('contractId') contractId: string,
     @Param('versionNo', ParseIntPipe) versionNo: number,
   ): Promise<ContractVersionView> {
     return this.contracts.getVersion(auth, contractId, versionNo);
+  }
+
+  @Get('contracts/:contractId/versions/:versionNo/sov')
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles(...CONTRACT_READ_ROLES)
+  getVersionSov(
+    @CurrentAuth() auth: AuthContext,
+    @Param('contractId') contractId: string,
+    @Param('versionNo', ParseIntPipe) versionNo: number,
+  ): Promise<VersionSovView> {
+    return this.contracts.getVersionSov(auth, contractId, versionNo);
   }
 }

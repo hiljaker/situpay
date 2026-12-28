@@ -21,14 +21,28 @@ export class ProjectsController {
 
   @Get()
   @UseGuards(SessionAuthGuard, RolesGuard)
-  @Roles('CONTRACTOR_ADMIN', 'QS_ENGINEER', 'PROJECT_MANAGER', 'FINANCE_AR')
+  @Roles(
+    'CONTRACTOR_ADMIN',
+    'QS_ENGINEER',
+    'PROJECT_MANAGER',
+    'FINANCE_AR',
+    'OWNER_REVIEWER',
+    'OWNER_VIEWER',
+  )
   list(@CurrentAuth() auth: AuthContext): Promise<ProjectView[]> {
     return this.projects.list(auth);
   }
 
   @Get(':projectId')
   @UseGuards(SessionAuthGuard, RolesGuard)
-  @Roles('CONTRACTOR_ADMIN', 'QS_ENGINEER', 'PROJECT_MANAGER', 'FINANCE_AR')
+  @Roles(
+    'CONTRACTOR_ADMIN',
+    'QS_ENGINEER',
+    'PROJECT_MANAGER',
+    'FINANCE_AR',
+    'OWNER_REVIEWER',
+    'OWNER_VIEWER',
+  )
   get(
     @CurrentAuth() auth: AuthContext,
     @Param('projectId') projectId: string,

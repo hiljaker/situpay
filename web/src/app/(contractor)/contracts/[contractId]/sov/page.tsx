@@ -217,10 +217,13 @@ export default function SovEditorPage() {
         <Typography variant="h2" component="h1" sx={{ mb: 1 }}>
           {contract.number}
         </Typography>
-        <Alert severity="info">
+        <Alert severity="info" sx={{ mb: 2 }}>
           Kontrak sudah berstatus {contract.status}. SOV hanya dapat diubah saat kontrak masih
           draft.
         </Alert>
+        <Button component={Link} href={`/contracts/${contractId}`} variant="outlined">
+          Lihat kontrak & versi
+        </Button>
       </Box>
     );
   }
@@ -271,6 +274,9 @@ export default function SovEditorPage() {
           size="small"
         >
           Addendum
+        </Button>
+        <Button component={Link} href={`/contracts/${contractId}`} variant="outlined" size="small">
+          Kontrak & versi
         </Button>
       </Stack>
 

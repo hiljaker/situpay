@@ -1354,6 +1354,34 @@ paths:
                   additionalProperties: true
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/versions/{versionNo}/sov:
+    get:
+      tags: [Contracts]
+      operationId: getContractVersionSov
+      description: SOV efektif pada versi kontrak tertentu (item dengan addedInVersionNo <= versionNo). Kontraktor (semua role baca) & owner portal (hanya kontrak ACTIVE/CLOSED pada proyek dengan project_owner_access).
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - name: versionNo
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: Daftar item SOV versi beserta bobot dan sumber addendum
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionSovView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/contracts/{contractId}/versions/{versionNo}:
     get:
       tags: [Contracts]
@@ -2266,5 +2294,68 @@ components:
             - type: object
               additionalProperties: true
             - type: 'null'
+    VersionSovItemView:
+      type: object
+      required:
+        [
+          id,
+          code,
+          description,
+          measurementMode,
+          amount,
+          weightBp,
+          addedInVersionNo,
+          sourceChangeOrderId,
+          sortOrder,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        description:
+          type: string
+        category:
+          type: [string, 'null']
+        measurementMode:
+          type: string
+          enum: [QUANTITY, WEIGHT]
+        unit:
+          type: [string, 'null']
+        quantity:
+          type: [string, 'null']
+        unitRate:
+          type: [string, 'null']
+        amount:
+          type: integer
+        weightBp:
+          type: integer
+        addedInVersionNo:
+          type: integer
+        sourceChangeOrderId:
+          type: [string, 'null']
+          format: uuid
+        sortOrder:
+          type: integer
+    VersionSovView:
+      type: object
+      required: [contractId, versionNo, contractSum, totalAmount, itemCount, items]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        versionNo:
+          type: integer
+        contractSum:
+          type: integer
+        totalAmount:
+          type: integer
+        itemCount:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VersionSovItemView'
 security:
   - cookieAuth: []

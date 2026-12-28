@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { proportionBasisPoints } from '../../domain/money';
 import { ApiError } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -18,6 +19,31 @@ import type {
   UpdateContractDto,
   ValidatePolicyDto,
 } from './dto/contracts.dto';
+
+export interface VersionSovItemView {
+  id: string;
+  code: string;
+  description: string;
+  category: string | null;
+  measurementMode: 'QUANTITY' | 'WEIGHT';
+  unit: string | null;
+  quantity: string | null;
+  unitRate: string | null;
+  amount: number;
+  weightBp: number;
+  addedInVersionNo: number;
+  sourceChangeOrderId: string | null;
+  sortOrder: number;
+}
+
+export interface VersionSovView {
+  contractId: string;
+  versionNo: number;
+  contractSum: number;
+  totalAmount: number;
+  itemCount: number;
+  items: VersionSovItemView[];
+}
 
 export interface ContractVersionView {
   id: string;
@@ -229,7 +255,7 @@ export class ContractsService {
 
   async get(auth: AuthContext, contractId: string): Promise<ContractView> {
     const contract = await this.prisma.contract.findFirst({
-      where: { id: contractId, contractorOrgId: auth.organizationId },
+      where: this.contractVisibilityWhere(auth, contractId),
       include: this.includeView(),
     });
     if (!contract) {
@@ -239,13 +265,7 @@ export class ContractsService {
   }
 
   async listVersions(auth: AuthContext, contractId: string): Promise<ContractVersionView[]> {
-    const contract = await this.prisma.contract.findFirst({
-      where: { id: contractId, contractorOrgId: auth.organizationId },
-      select: { id: true },
-    });
-    if (!contract) {
-      throw ApiError.notFound('Kontrak tidak ditemukan');
-    }
+    const contract = await this.requireVisibleContract(auth, contractId);
     const versions = await this.prisma.contractVersion.findMany({
       where: { contractId: contract.id },
       orderBy: { versionNo: 'asc' },
@@ -258,18 +278,8 @@ export class ContractsService {
     contractId: string,
     versionNo: number,
   ): Promise<ContractVersionView> {
-    if (!Number.isInteger(versionNo) || versionNo < 0) {
-      throw ApiError.validation('versionNo tidak valid', [
-        { field: 'versionNo', reason: 'invalid' },
-      ]);
-    }
-    const contract = await this.prisma.contract.findFirst({
-      where: { id: contractId, contractorOrgId: auth.organizationId },
-      select: { id: true },
-    });
-    if (!contract) {
-      throw ApiError.notFound('Kontrak tidak ditemukan');
-    }
+    this.validateVersionNo(versionNo);
+    const contract = await this.requireVisibleContract(auth, contractId);
     const version = await this.prisma.contractVersion.findUnique({
       where: { contractId_versionNo: { contractId: contract.id, versionNo } },
     });
@@ -277,6 +287,48 @@ export class ContractsService {
       throw ApiError.notFound('Versi kontrak tidak ditemukan');
     }
     return this.toVersionView(version);
+  }
+
+  async getVersionSov(
+    auth: AuthContext,
+    contractId: string,
+    versionNo: number,
+  ): Promise<VersionSovView> {
+    this.validateVersionNo(versionNo);
+    const contract = await this.requireVisibleContract(auth, contractId);
+    const version = await this.prisma.contractVersion.findUnique({
+      where: { contractId_versionNo: { contractId: contract.id, versionNo } },
+    });
+    if (!version) {
+      throw ApiError.notFound('Versi kontrak tidak ditemukan');
+    }
+    const items = await this.prisma.sovItem.findMany({
+      where: { contractId: contract.id, addedInVersionNo: { lte: versionNo } },
+      orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
+    });
+    const total = items.reduce((sum, item) => sum + item.amount, 0n);
+    return {
+      contractId: contract.id,
+      versionNo: version.versionNo,
+      contractSum: toMoney(version.contractSum),
+      totalAmount: toMoney(total),
+      itemCount: items.length,
+      items: items.map((item) => ({
+        id: item.id,
+        code: item.code,
+        description: item.description,
+        category: item.category,
+        measurementMode: item.measurementMode,
+        unit: item.unit,
+        quantity: item.quantity?.toString() ?? null,
+        unitRate: item.unitRate?.toString() ?? null,
+        amount: toMoney(item.amount),
+        weightBp: Number(proportionBasisPoints(item.amount, version.contractSum)),
+        addedInVersionNo: item.addedInVersionNo,
+        sourceChangeOrderId: item.sourceChangeOrderId,
+        sortOrder: item.sortOrder,
+      })),
+    };
   }
 
   async activate(
@@ -404,6 +456,46 @@ export class ContractsService {
     return evaluatePolicy(dto.policy !== undefined ? dto.policy : baseVersion.policy, {
       baselineContractSum,
     });
+  }
+
+  /** Owner portal sees only active/closed contracts of projects they have access to. */
+  private contractVisibilityWhere(
+    auth: AuthContext,
+    contractId: string,
+  ): Prisma.ContractWhereInput {
+    if (auth.organizationType === 'OWNER') {
+      return {
+        id: contractId,
+        status: { in: ['ACTIVE', 'CLOSED'] },
+        project: {
+          ownerOrgId: auth.organizationId,
+          ownerAccess: { some: { userId: auth.userId } },
+        },
+      };
+    }
+    return { id: contractId, contractorOrgId: auth.organizationId };
+  }
+
+  private async requireVisibleContract(
+    auth: AuthContext,
+    contractId: string,
+  ): Promise<{ id: string }> {
+    const contract = await this.prisma.contract.findFirst({
+      where: this.contractVisibilityWhere(auth, contractId),
+      select: { id: true },
+    });
+    if (!contract) {
+      throw ApiError.notFound('Kontrak tidak ditemukan');
+    }
+    return contract;
+  }
+
+  private validateVersionNo(versionNo: number): void {
+    if (!Number.isInteger(versionNo) || versionNo < 0) {
+      throw ApiError.validation('versionNo tidak valid', [
+        { field: 'versionNo', reason: 'invalid' },
+      ]);
+    }
   }
 
   private validateDates(

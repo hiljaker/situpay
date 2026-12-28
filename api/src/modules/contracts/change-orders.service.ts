@@ -318,15 +318,28 @@ export class ChangeOrdersService {
   }
 
   async list(auth: AuthContext, contractId: string): Promise<ChangeOrderView[]> {
+    const isOwner = auth.organizationType === 'OWNER';
     const contract = await this.prisma.contract.findFirst({
-      where: { id: contractId, contractorOrgId: auth.organizationId },
+      where: isOwner
+        ? {
+            id: contractId,
+            status: { in: ['ACTIVE', 'CLOSED'] },
+            project: {
+              ownerOrgId: auth.organizationId,
+              ownerAccess: { some: { userId: auth.userId } },
+            },
+          }
+        : { id: contractId, contractorOrgId: auth.organizationId },
       select: { id: true },
     });
     if (!contract) {
       throw ApiError.notFound('Kontrak tidak ditemukan');
     }
     const orders = await this.prisma.changeOrder.findMany({
-      where: { contractId: contract.id },
+      where: {
+        contractId: contract.id,
+        ...(isOwner ? { status: { notIn: ['DRAFT', 'INTERNAL_REVIEW'] as const } } : {}),
+      },
       orderBy: { createdAt: 'asc' },
       include: { lines: { orderBy: LINE_ORDER } },
     });
@@ -334,6 +347,30 @@ export class ChangeOrdersService {
   }
 
   async get(auth: AuthContext, changeOrderId: string): Promise<ChangeOrderView> {
+    if (auth.organizationType === 'OWNER') {
+      const order = await this.prisma.changeOrder.findFirst({
+        where: {
+          id: changeOrderId,
+          status: { notIn: ['DRAFT', 'INTERNAL_REVIEW'] },
+          contract: {
+            status: { in: ['ACTIVE', 'CLOSED'] },
+            project: {
+              ownerOrgId: auth.organizationId,
+              ownerAccess: { some: { userId: auth.userId } },
+            },
+          },
+        },
+        select: { id: true },
+      });
+      if (!order) {
+        throw ApiError.notFound('Addendum tidak ditemukan');
+      }
+      const full = await this.prisma.changeOrder.findUniqueOrThrow({
+        where: { id: order.id },
+        include: { lines: { orderBy: LINE_ORDER } },
+      });
+      return this.toView(full);
+    }
     const order = await this.findAccessible(auth, changeOrderId);
     const full = await this.prisma.changeOrder.findUniqueOrThrow({
       where: { id: order.id },

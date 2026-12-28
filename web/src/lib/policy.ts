@@ -208,6 +208,9 @@ const REASON_MESSAGES: Record<string, ReasonTemplate> = {
   government_retention_released_at_FHO: {
     message: 'retensi Pemerintah dirilis 100% pada FHO (rilis PHO 0%)',
   },
+  variation_cap_exceeded: {
+    message: 'variasi kumulatif melebihi cap kebijakan kontrak (BLOCK)',
+  },
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -223,7 +226,10 @@ export function formatPolicyDetail(detail: unknown): string {
   }
   const field = typeof detail.field === 'string' ? detail.field : undefined;
   const reason = typeof detail.reason === 'string' ? detail.reason : undefined;
-  const label = (field ? FIELD_LABELS[field] : undefined) ?? field ?? 'Kebijakan';
+  const label =
+    (field ? (FIELD_LABELS[field] ?? FIELD_LABELS[`policy.${field}`]) : undefined) ??
+    field ??
+    'Kebijakan';
   if (!reason) {
     return label;
   }
