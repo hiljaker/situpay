@@ -105,3 +105,13 @@ export class UpdateChangeOrderDto {
   @Type(() => ChangeOrderLineDto)
   lines?: ChangeOrderLineDto[];
 }
+
+export class OwnerDecisionDto {
+  @IsIn(['APPROVE', 'REQUEST_CHANGES', 'REJECT'])
+  decision!: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  comment?: string;
+}

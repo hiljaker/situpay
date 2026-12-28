@@ -835,6 +835,49 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/change-orders/{changeOrderId}/owner-decision:
+    post:
+      tags: [Contracts]
+      operationId: decideChangeOrderByOwner
+      parameters:
+        - $ref: '#/components/parameters/ChangeOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/XRequestedWith'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [APPROVE, REQUEST_CHANGES, REJECT]
+                comment:
+                  type: string
+                  maxLength: 2000
+                  description: Wajib untuk REQUEST_CHANGES dan REJECT
+      responses:
+        '200':
+          description: Keputusan owner tersimpan; APPROVE membuat versi kontrak & SOV baru, menandai draft pengajuan lama stale (SOV_VERSION_STALE), dan mencatat audit WARN bila perlu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOrderView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: CHANGE_ORDER_NOT_IN_OWNER_REVIEW, VARIATION_CAP_EXCEEDED (BLOCK), SOV_CODE_CONFLICT, atau CONTRACT_SUM_INVALID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/change-orders/{changeOrderId}/submit:
     post:
       tags: [Contracts]

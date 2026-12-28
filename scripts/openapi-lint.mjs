@@ -44,6 +44,7 @@ const requiredOperations = [
   'patch /api/v1/change-orders/{changeOrderId}',
   'get /api/v1/change-orders/{changeOrderId}/preview',
   'post /api/v1/change-orders/{changeOrderId}/submit',
+  'post /api/v1/change-orders/{changeOrderId}/owner-decision',
   'get /api/v1/approvals',
   'get /api/v1/approvals/{requestId}',
   'post /api/v1/approvals/{requestId}/steps/{stepNo}/decision',

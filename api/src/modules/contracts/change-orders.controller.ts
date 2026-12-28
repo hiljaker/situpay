@@ -8,7 +8,11 @@ import { RolesGuard } from '../identity/roles.guard';
 import { SessionAuthGuard } from '../identity/session-auth.guard';
 import { ChangeOrdersService } from './change-orders.service';
 import type { ChangeOrderView, VariationPreviewView } from './change-orders.service';
-import { CreateChangeOrderDto, UpdateChangeOrderDto } from './dto/change-orders.dto';
+import {
+  CreateChangeOrderDto,
+  OwnerDecisionDto,
+  UpdateChangeOrderDto,
+} from './dto/change-orders.dto';
 
 const CHANGE_ORDER_READ_ROLES = [
   'CONTRACTOR_ADMIN',
@@ -82,6 +86,19 @@ export class ChangeOrdersController {
     @Param('changeOrderId') changeOrderId: string,
   ): Promise<ApprovalRequestView> {
     return this.changeOrders.submit(auth, changeOrderId);
+  }
+
+  @Post('change-orders/:changeOrderId/owner-decision')
+  @Idempotent()
+  @HttpCode(200)
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles('OWNER_REVIEWER')
+  ownerDecision(
+    @CurrentAuth() auth: AuthContext,
+    @Param('changeOrderId') changeOrderId: string,
+    @Body() dto: OwnerDecisionDto,
+  ): Promise<ChangeOrderView> {
+    return this.changeOrders.ownerDecision(auth, changeOrderId, dto);
   }
 
   @Post('change-orders/:changeOrderId/cancel')

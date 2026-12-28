@@ -370,16 +370,45 @@ export default function ChangeOrderDetailPage() {
         </Button>
       </Stack>
 
-      {order.status === 'CHANGES_REQUESTED' ? (
-        <Alert severity="warning" sx={{ mb: 3 }}>
-          Owner meminta perubahan. Perbarui isi addendum lalu simpan; status kembali ke Draft dan
-          nomor revisi bertambah.
+      {order.status === 'INTERNAL_REVIEW' ? (
+        <Alert severity="info" sx={{ mb: 3 }}>
+          Menunggu approval internal berurutan: Project Manager lalu Finance AR.
         </Alert>
       ) : null}
-      {!isEditable && order.status !== 'CHANGES_REQUESTED' ? (
+      {order.status === 'OWNER_REVIEW' ? (
         <Alert severity="info" sx={{ mb: 3 }}>
-          Addendum berstatus {CHANGE_ORDER_STATUS_LABELS[order.status]} dan tidak dapat diubah.
+          Lolos approval internal dan menunggu keputusan Owner Reviewer.
         </Alert>
+      ) : null}
+      {order.status === 'CHANGES_REQUESTED' ? (
+        <Alert severity="warning" sx={{ mb: 3 }}>
+          {order.ownerDecisionComment
+            ? `Owner meminta perubahan: "${order.ownerDecisionComment}". Perbarui isi addendum lalu simpan; status kembali ke Draft dan nomor revisi bertambah.`
+            : 'Approval internal meminta perubahan. Perbarui isi addendum lalu simpan; status kembali ke Draft dan nomor revisi bertambah.'}
+        </Alert>
+      ) : null}
+      {order.status === 'APPROVED' ? (
+        <Alert severity="success" sx={{ mb: 3 }}>
+          Disetujui owner{order.ownerDecisionComment ? `: "${order.ownerDecisionComment}"` : ''}.
+          Kontrak mendapat versi baru dengan item SOV dari addendum ini; versi lama tetap tersimpan.
+        </Alert>
+      ) : null}
+      {order.status === 'REJECTED' ? (
+        <Alert severity="error" sx={{ mb: 3 }}>
+          Ditolak{order.ownerDecisionComment ? `: "${order.ownerDecisionComment}"` : ''}. Addendum
+          tidak dapat diajukan ulang; buat addendum baru bila perlu.
+        </Alert>
+      ) : null}
+      {order.status === 'CANCELLED' ? (
+        <Alert severity="info" sx={{ mb: 3 }}>
+          Addendum dibatalkan dan tidak dapat diubah.
+        </Alert>
+      ) : null}
+      {order.ownerDecidedAt ? (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Keputusan owner dicatat pada {new Date(order.ownerDecidedAt).toLocaleString('id-ID')}
+          {order.ownerDecisionComment ? ` — "${order.ownerDecisionComment}"` : ''}.
+        </Typography>
       ) : null}
 
       <Box

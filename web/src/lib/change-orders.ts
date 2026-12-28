@@ -45,6 +45,9 @@ export interface ChangeOrder {
   approvedAt: string | null;
   rejectedAt: string | null;
   cancelledAt: string | null;
+  ownerDecidedAt: string | null;
+  ownerDecidedByUserId: string | null;
+  ownerDecisionComment: string | null;
   totalAmount: number;
   createdAt: string;
   updatedAt: string;

@@ -11,6 +11,7 @@ import type { AuthContext } from '../identity/auth.types';
 import type {
   ChangeOrderLineDto,
   CreateChangeOrderDto,
+  OwnerDecisionDto,
   UpdateChangeOrderDto,
 } from './dto/change-orders.dto';
 import { NumberSequenceService } from './number-sequence.service';
@@ -42,6 +43,9 @@ export interface ChangeOrderView {
   approvedAt: Date | null;
   rejectedAt: Date | null;
   cancelledAt: Date | null;
+  ownerDecidedAt: Date | null;
+  ownerDecidedByUserId: string | null;
+  ownerDecisionComment: string | null;
   totalAmount: number;
   createdAt: Date;
   updatedAt: Date;
@@ -617,6 +621,328 @@ export class ChangeOrdersService {
     };
   }
 
+  async ownerDecision(
+    auth: AuthContext,
+    changeOrderId: string,
+    dto: OwnerDecisionDto,
+  ): Promise<ChangeOrderView> {
+    const comment = dto.comment?.trim() ?? '';
+    if (dto.decision !== 'APPROVE' && comment.length === 0) {
+      throw ApiError.validation('Komentar wajib diisi untuk REQUEST_CHANGES atau REJECT', [
+        { field: 'comment', reason: 'required_for_decision' },
+      ]);
+    }
+    const storedComment = comment.length > 0 ? comment : null;
+
+    await this.prisma.$transaction(async (tx) => {
+      const candidate = await tx.changeOrder.findFirst({
+        where: {
+          id: changeOrderId,
+          // Draft & internal-review addenda are not exposed to the owner portal.
+          status: { notIn: ['DRAFT', 'INTERNAL_REVIEW'] },
+          contract: {
+            project: {
+              ownerOrgId: auth.organizationId,
+              ownerAccess: { some: { userId: auth.userId } },
+            },
+          },
+        },
+        select: { id: true, contractId: true },
+      });
+      if (!candidate) {
+        throw ApiError.notFound('Addendum tidak ditemukan');
+      }
+      // Serialize with other addendum approvals on the same contract.
+      await tx.$queryRaw`SELECT id FROM contracts WHERE id = ${candidate.contractId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM change_orders WHERE id = ${candidate.id}::uuid FOR UPDATE`;
+      const order = await tx.changeOrder.findUniqueOrThrow({
+        where: { id: candidate.id },
+        include: { lines: { orderBy: LINE_ORDER } },
+      });
+      if (order.status !== 'OWNER_REVIEW') {
+        throw ApiError.conflict(
+          'CHANGE_ORDER_NOT_IN_OWNER_REVIEW',
+          `Addendum berstatus ${order.status} tidak menunggu keputusan owner`,
+        );
+      }
+      const contract = await tx.contract.findUniqueOrThrow({ where: { id: order.contractId } });
+      const now = new Date();
+      const decisionData = {
+        ownerDecidedAt: now,
+        ownerDecidedByUserId: auth.userId,
+        ownerDecisionComment: storedComment,
+      };
+
+      if (dto.decision === 'REQUEST_CHANGES') {
+        await tx.changeOrder.update({
+          where: { id: order.id },
+          data: { ...decisionData, status: 'CHANGES_REQUESTED' },
+        });
+        await this.audit.record({
+          auth,
+          organizationId: contract.contractorOrgId,
+          entityType: 'ChangeOrder',
+          entityId: order.id,
+          action: 'change_order.owner_changes_requested',
+          summary: `Owner meminta perubahan addendum ${order.number}`,
+          metadata: { contractId: contract.id, comment: storedComment },
+          client: tx,
+        });
+        return;
+      }
+
+      if (dto.decision === 'REJECT') {
+        await tx.changeOrder.update({
+          where: { id: order.id },
+          data: { ...decisionData, status: 'REJECTED', rejectedAt: now },
+        });
+        await this.audit.record({
+          auth,
+          organizationId: contract.contractorOrgId,
+          entityType: 'ChangeOrder',
+          entityId: order.id,
+          action: 'change_order.owner_rejected',
+          summary: `Owner menolak addendum ${order.number}`,
+          metadata: { contractId: contract.id, comment: storedComment },
+          client: tx,
+        });
+        return;
+      }
+
+      if (contract.status !== 'ACTIVE') {
+        throw ApiError.conflict(
+          'CONTRACT_NOT_ACTIVE',
+          'Addendum hanya dapat disetujui untuk kontrak aktif',
+        );
+      }
+      const currentVersion = await tx.contractVersion.findUnique({
+        where: {
+          contractId_versionNo: {
+            contractId: contract.id,
+            versionNo: contract.currentVersionNo,
+          },
+        },
+      });
+      if (!currentVersion) {
+        throw ApiError.conflict('CONTRACT_STATE_CONFLICT', 'Versi kontrak aktif tidak ditemukan');
+      }
+      const policy = normalizePolicy(currentVersion.policy, { allowIncompletePreset: true });
+      const addendumAmount = order.lines.reduce((sum, line) => sum + line.amount, 0n);
+      const newContractSum = currentVersion.contractSum + addendumAmount;
+      if (newContractSum <= 0n) {
+        throw ApiError.conflict(
+          'CONTRACT_SUM_INVALID',
+          'Nilai kontrak setelah addendum harus lebih dari 0',
+          [
+            {
+              field: 'contractSum',
+              reason: 'must_be_positive',
+              proposedContractSum: newContractSum.toString(),
+            },
+          ],
+        );
+      }
+      const conflicts = await tx.sovItem.findMany({
+        where: {
+          contractId: contract.id,
+          code: { in: order.lines.map((line) => line.sovCode) },
+        },
+        select: { code: true },
+      });
+      if (conflicts.length > 0) {
+        throw ApiError.conflict(
+          'SOV_CODE_CONFLICT',
+          'Kode item SOV sudah dipakai pada kontrak ini',
+          [
+            {
+              field: 'lines',
+              reason: 'already_used_in_contract',
+              code: conflicts[0]?.code ?? '',
+            },
+          ],
+        );
+      }
+
+      const approvedAgg = await tx.changeOrderLine.aggregate({
+        where: {
+          changeOrder: {
+            contractId: contract.id,
+            status: 'APPROVED',
+            id: { not: order.id },
+          },
+        },
+        _sum: { amount: true },
+      });
+      const approvedVariation = approvedAgg._sum.amount ?? 0n;
+      const cumulative = approvedVariation + addendumAmount;
+      const positive = cumulative > 0n ? cumulative : 0n;
+      const baseline = contract.baselineContractSum;
+      const ratioBp = baseline > 0n ? roundDivHalfUp(positive * 10_000n, baseline) : 0n;
+      const cap = policy.variationCap;
+      const exceedsCap =
+        cap.capPercentBp !== null && positive * 10_000n > BigInt(cap.capPercentBp) * baseline;
+      if (exceedsCap && cap.enforcement === 'BLOCK') {
+        throw ApiError.conflict(
+          'VARIATION_CAP_EXCEEDED',
+          'Variasi kumulatif melebihi cap kebijakan kontrak',
+          [
+            {
+              field: 'variationCap.capPercentBp',
+              reason: 'variation_cap_exceeded',
+              capPercentBp: cap.capPercentBp,
+              variationRatioBp: Number(ratioBp),
+              enforcement: cap.enforcement,
+            },
+          ],
+        );
+      }
+      const variationWarning = exceedsCap && cap.enforcement === 'WARN';
+      const newVersionNo = contract.currentVersionNo + 1;
+      const effectiveDate =
+        order.effectiveDate ??
+        new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+      const newVersion = await tx.contractVersion.create({
+        data: {
+          contractId: contract.id,
+          versionNo: newVersionNo,
+          contractSum: newContractSum,
+          // Snapshot kebijakan tidak berubah oleh addendum (CT-07).
+          policy: policy as unknown as Prisma.InputJsonObject,
+          sourceChangeOrderId: order.id,
+          effectiveDate,
+          approvedAt: now,
+        },
+      });
+      for (const line of order.lines) {
+        await tx.sovItem.create({
+          data: {
+            contractId: contract.id,
+            code: line.sovCode,
+            description: line.description,
+            category: line.category,
+            measurementMode: line.measurementMode,
+            unit: line.unit,
+            quantity: line.quantity,
+            unitRate: line.unitRate,
+            amount: line.amount,
+            addedInVersionNo: newVersionNo,
+            sourceChangeOrderId: order.id,
+            sortOrder: line.sortOrder,
+          },
+        });
+      }
+      const itemSum = await tx.sovItem.aggregate({
+        where: { contractId: contract.id, addedInVersionNo: { lte: newVersionNo } },
+        _sum: { amount: true },
+      });
+      if ((itemSum._sum.amount ?? 0n) !== newContractSum) {
+        throw ApiError.conflict(
+          'CONTRACT_STATE_CONFLICT',
+          'Total item SOV tidak sama dengan nilai kontrak versi baru',
+        );
+      }
+      await tx.contract.update({
+        where: { id: contract.id },
+        data: { currentVersionId: newVersion.id, currentVersionNo: newVersionNo },
+      });
+      await tx.changeOrder.update({
+        where: { id: order.id },
+        data: { ...decisionData, status: 'APPROVED', approvedAt: now },
+      });
+
+      const staleRevisionIds = await this.markStaleDraftApplications(
+        tx,
+        contract.id,
+        newVersion.id,
+      );
+      const metadata = {
+        contractId: contract.id,
+        versionNo: newVersionNo,
+        previousVersionNo: contract.currentVersionNo,
+        previousContractSum: currentVersion.contractSum.toString(),
+        addendumAmount: addendumAmount.toString(),
+        contractSum: newContractSum.toString(),
+        cumulativeVariationAmount: cumulative.toString(),
+        variationRatioBp: Number(ratioBp),
+        variationCap: cap,
+        variationCapWarning: variationWarning,
+        staleApplicationRevisionIds: staleRevisionIds,
+        comment: storedComment,
+      };
+      await this.audit.record({
+        auth,
+        organizationId: contract.contractorOrgId,
+        entityType: 'ChangeOrder',
+        entityId: order.id,
+        action: 'change_order.approved',
+        summary: `Addendum ${order.number} disetujui owner; kontrak menjadi versi ${newVersionNo}`,
+        metadata,
+        client: tx,
+      });
+      if (variationWarning) {
+        await this.audit.record({
+          auth,
+          organizationId: contract.contractorOrgId,
+          entityType: 'ChangeOrder',
+          entityId: order.id,
+          action: 'change_order.variation_cap_warning',
+          summary: `Variasi kumulatif addendum ${order.number} melampaui cap kebijakan (WARN)`,
+          metadata,
+          client: tx,
+        });
+      }
+    });
+
+    const updated = await this.prisma.changeOrder.findUniqueOrThrow({
+      where: { id: changeOrderId },
+      include: { lines: { orderBy: LINE_ORDER } },
+    });
+    return this.toView(updated);
+  }
+
+  private async markStaleDraftApplications(
+    tx: Prisma.TransactionClient,
+    contractId: string,
+    newVersionId: string,
+  ): Promise<string[]> {
+    const drafts = await tx.paymentApplication.findMany({
+      where: { contractId, status: { in: ['DRAFT', 'CHANGES_REQUESTED'] } },
+      select: { id: true, currentRevisionId: true },
+    });
+    const marked: string[] = [];
+    for (const application of drafts) {
+      let revisionId = application.currentRevisionId;
+      if (!revisionId) {
+        const latest = await tx.paymentApplicationRevision.findFirst({
+          where: { applicationId: application.id },
+          orderBy: { revisionNo: 'desc' },
+          select: { id: true },
+        });
+        revisionId = latest?.id ?? null;
+      }
+      if (!revisionId) {
+        continue;
+      }
+      const revision = await tx.paymentApplicationRevision.findUnique({
+        where: { id: revisionId },
+        select: { contractVersionId: true, staleFlags: true },
+      });
+      if (
+        !revision ||
+        revision.contractVersionId === newVersionId ||
+        revision.staleFlags.includes('SOV_VERSION_STALE')
+      ) {
+        continue;
+      }
+      await tx.paymentApplicationRevision.update({
+        where: { id: revisionId },
+        data: { staleFlags: { push: 'SOV_VERSION_STALE' } },
+      });
+      marked.push(revisionId);
+    }
+    return marked;
+  }
+
   private async findAccessible(auth: AuthContext, changeOrderId: string) {
     const order = await this.prisma.changeOrder.findFirst({
       where: { id: changeOrderId, contract: { contractorOrgId: auth.organizationId } },
@@ -665,6 +991,9 @@ export class ChangeOrdersService {
     approvedAt: Date | null;
     rejectedAt: Date | null;
     cancelledAt: Date | null;
+    ownerDecidedAt: Date | null;
+    ownerDecidedByUserId: string | null;
+    ownerDecisionComment: string | null;
     createdAt: Date;
     updatedAt: Date;
     lines: {
@@ -695,6 +1024,9 @@ export class ChangeOrdersService {
       approvedAt: order.approvedAt,
       rejectedAt: order.rejectedAt,
       cancelledAt: order.cancelledAt,
+      ownerDecidedAt: order.ownerDecidedAt,
+      ownerDecidedByUserId: order.ownerDecidedByUserId,
+      ownerDecisionComment: order.ownerDecisionComment,
       totalAmount: toMoney(total),
       createdAt: order.createdAt,
       updatedAt: order.updatedAt,
