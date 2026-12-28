@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 
-export type JobType = 'EMAIL_SEND';
+export type JobType = 'EMAIL_SEND' | 'DOCUMENT_RENDER';
 
 export interface EnqueueJobOptions {
   maxAttempts?: number;

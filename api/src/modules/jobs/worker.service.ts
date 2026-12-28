@@ -3,6 +3,7 @@ import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import { MailService } from '../../platform/mail/mail.service';
+import { JobHandlersRegistry } from './job-handlers.registry';
 import { pinoLogger } from '../../platform/observability/logger';
 
 interface ClaimedJobRow {
@@ -27,6 +28,7 @@ export class WorkerService implements OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
     private readonly config: ConfigService,
+    private readonly registry: JobHandlersRegistry,
   ) {}
 
   async onModuleDestroy(): Promise<void> {
@@ -177,6 +179,15 @@ export class WorkerService implements OnModuleDestroy {
       if (result === 'failed') {
         throw new Error('Email adapter failed');
       }
+      return;
+    }
+    const handler = this.registry.get(job.type);
+    if (handler) {
+      const payload = job.payload;
+      if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error(`Invalid ${job.type} payload`);
+      }
+      await handler.handle(payload as Record<string, unknown>);
       return;
     }
     throw new Error(`Unsupported job type: ${job.type}`);
