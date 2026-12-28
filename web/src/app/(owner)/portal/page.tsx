@@ -8,9 +8,12 @@ import {
   usePendingAddenda,
   usePendingApplications,
   usePendingHandovers,
+  usePortalActivity,
 } from '@/api/hooks/use-portal';
 import { ApiClientError } from '@/lib/api';
 import { formatRupiah } from '@/lib/format';
+import { portalActivityHref, portalActivityLabel } from '@/lib/portal';
+import { ContractPortalSummary } from '@/components/contract-portal-summary';
 
 export default function OwnerPortalPage() {
   const meQuery = useMe();
@@ -27,6 +30,7 @@ export default function OwnerPortalPage() {
   const pendingHandoversQuery = usePendingHandovers(projects, {
     enabled: meQuery.isSuccess && projectsQuery.isSuccess,
   });
+  const activityQuery = usePortalActivity({ enabled: meQuery.isSuccess });
 
   if (meQuery.isLoading) {
     return (
@@ -52,6 +56,7 @@ export default function OwnerPortalPage() {
   const pending = pendingQuery.data ?? [];
   const pendingApplications = pendingApplicationsQuery.data ?? [];
   const pendingHandovers = pendingHandoversQuery.data ?? [];
+  const activity = activityQuery.data ?? [];
 
   return (
     <Box sx={{ maxWidth: 1040, mx: 'auto', px: 2, py: { xs: 4, md: 5 } }}>
@@ -297,61 +302,155 @@ export default function OwnerPortalPage() {
                 ) : (
                   <Stack spacing={1}>
                     {project.contracts.map((contract) => (
-                      <Stack
+                      <Box
                         key={contract.id}
-                        direction={{ xs: 'column', sm: 'row' }}
-                        spacing={1.5}
-                        sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' } }}
+                        sx={{
+                          p: 1.5,
+                          border: '1px solid',
+                          borderColor: 'divider',
+                          borderRadius: 1,
+                        }}
                       >
-                        <Box>
-                          <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                            {contract.number} — {contract.title}
-                          </Typography>
-                          <Typography variant="body2" color="text.secondary">
-                            Versi aktif v{contract.currentVersionNo} · nilai kontrak{' '}
-                            {formatRupiah(contract.baselineContractSum)}
-                          </Typography>
-                        </Box>
-                        <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
-                          <Button
-                            component={Link}
-                            href={`/portal/contracts/${contract.id}`}
-                            variant="outlined"
-                            size="small"
-                          >
-                            Lihat kontrak & versi
-                          </Button>
-                          <Button
-                            component={Link}
-                            href={`/portal/contracts/${contract.id}/payment-applications`}
-                            variant="outlined"
-                            size="small"
-                          >
-                            Pengajuan
-                          </Button>
-                          <Button
-                            component={Link}
-                            href={`/portal/contracts/${contract.id}/certificates`}
-                            variant="outlined"
-                            size="small"
-                          >
-                            Sertifikat
-                          </Button>
-                          <Button
-                            component={Link}
-                            href={`/portal/contracts/${contract.id}/handover-events`}
-                            variant="outlined"
-                            size="small"
-                          >
-                            PHO/FHO
-                          </Button>
+                        <Stack
+                          direction={{ xs: 'column', sm: 'row' }}
+                          spacing={1.5}
+                          sx={{
+                            justifyContent: 'space-between',
+                            alignItems: { sm: 'center' },
+                            mb: 1.5,
+                          }}
+                        >
+                          <Box>
+                            <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                              {contract.number} — {contract.title}
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary">
+                              Versi aktif v{contract.currentVersionNo} · nilai kontrak{' '}
+                              {formatRupiah(contract.baselineContractSum)}
+                            </Typography>
+                          </Box>
+                          <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
+                            <Button
+                              component={Link}
+                              href={`/portal/contracts/${contract.id}`}
+                              variant="outlined"
+                              size="small"
+                            >
+                              Lihat kontrak & versi
+                            </Button>
+                            <Button
+                              component={Link}
+                              href={`/portal/contracts/${contract.id}/payment-applications`}
+                              variant="outlined"
+                              size="small"
+                            >
+                              Pengajuan
+                            </Button>
+                            <Button
+                              component={Link}
+                              href={`/portal/contracts/${contract.id}/change-orders`}
+                              variant="outlined"
+                              size="small"
+                            >
+                              Addendum
+                            </Button>
+                            <Button
+                              component={Link}
+                              href={`/portal/contracts/${contract.id}/certificates`}
+                              variant="outlined"
+                              size="small"
+                            >
+                              Sertifikat
+                            </Button>
+                            <Button
+                              component={Link}
+                              href={`/portal/contracts/${contract.id}/handover-events`}
+                              variant="outlined"
+                              size="small"
+                            >
+                              PHO/FHO
+                            </Button>
+                          </Stack>
                         </Stack>
-                      </Stack>
+                        <ContractPortalSummary
+                          contractId={contract.id}
+                          enabled={meQuery.isSuccess}
+                        />
+                      </Box>
                     ))}
                   </Stack>
                 )}
               </Paper>
             ))}
+          </Stack>
+        </Box>
+
+        <Box component="section" id="aktivitas">
+          <Typography variant="h3" component="h2" sx={{ mb: 1.5 }}>
+            Riwayat aktivitas
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            Submit, keputusan owner, sertifikat, addendum, dan pembayaran pada kontrak yang dapat
+            Anda akses. Draft dan aktivitas internal kontraktor tidak ditampilkan.
+          </Typography>
+          {activityQuery.isError ? (
+            <Alert severity="error">
+              {activityQuery.error instanceof ApiClientError
+                ? activityQuery.error.message
+                : 'Riwayat aktivitas tidak dapat dimuat.'}
+            </Alert>
+          ) : null}
+          {activityQuery.isLoading ? (
+            <Typography color="text.secondary">Memuat aktivitas…</Typography>
+          ) : null}
+          {activityQuery.isSuccess && activity.length === 0 ? (
+            <Paper sx={{ p: 2.5 }}>
+              <Typography color="text.secondary">
+                Belum ada aktivitas yang dapat ditampilkan untuk proyek Anda.
+              </Typography>
+            </Paper>
+          ) : null}
+          <Stack spacing={1}>
+            {activity.map((item) => {
+              const href = portalActivityHref(item);
+              return (
+                <Paper key={item.id} sx={{ p: 2 }}>
+                  <Stack
+                    direction={{ xs: 'column', sm: 'row' }}
+                    spacing={1.5}
+                    sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' } }}
+                  >
+                    <Box>
+                      <Typography
+                        variant="overline"
+                        color="text.secondary"
+                        component="div"
+                        sx={{ display: 'block' }}
+                      >
+                        {item.contractNumber} · {new Date(item.occurredAt).toLocaleString('id-ID')}
+                      </Typography>
+                      <Typography variant="subtitle2" component="p">
+                        {portalActivityLabel(item.action)}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        {item.summary}
+                      </Typography>
+                    </Box>
+                    {href ? (
+                      <Button
+                        component={Link}
+                        href={href}
+                        variant="outlined"
+                        size="small"
+                        sx={{ flexShrink: 0 }}
+                      >
+                        Lihat detail
+                      </Button>
+                    ) : null}
+                  </Stack>
+                </Paper>
+              );
+            })}
           </Stack>
         </Box>
       </Stack>

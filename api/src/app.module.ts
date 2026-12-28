@@ -18,6 +18,7 @@ import { InvitationsModule } from './modules/invitations/invitations.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
 import { PolicyPresetsModule } from './modules/policy-presets/policy-presets.module';
+import { PortalModule } from './modules/portal/portal.module';
 import { TaxModule } from './modules/tax/tax.module';
 import { ProjectsModule } from './modules/projects/projects.module';
 
@@ -43,6 +44,7 @@ import { ProjectsModule } from './modules/projects/projects.module';
     DocumentsModule,
     BillingModule,
     PolicyPresetsModule,
+    PortalModule,
     TaxModule,
   ],
   controllers: [HealthController],

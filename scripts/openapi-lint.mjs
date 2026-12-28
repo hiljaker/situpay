@@ -25,6 +25,7 @@ const requiredOperations = [
   'get /api/v1/invitations/{token}/preview',
   'post /api/v1/invitations/accept',
   'get /api/v1/audit-events',
+  'get /api/v1/portal/activity',
   'get /api/v1/projects',
   'post /api/v1/projects',
   'get /api/v1/projects/{projectId}',

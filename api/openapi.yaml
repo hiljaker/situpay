@@ -20,6 +20,7 @@ tags:
   - name: Audit
   - name: Projects
   - name: Contracts
+  - name: Portal
 paths:
   /healthz:
     get:
@@ -441,6 +442,43 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/portal/activity:
+    get:
+      tags: [Portal]
+      operationId: listPortalActivity
+      description: Riwayat aktivitas proyek untuk owner (hanya data terkirim/terbit pada kontrak proyek yang dapat diakses user; tanpa data internal/pengguna internal). Owner org lain atau proyek tanpa project_owner_access → 404.
+      parameters:
+        - name: contractId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Daftar aktivitas terbaru (urut terbaru dulu)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PortalActivityItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/projects:
     get:
       tags: [Projects]
@@ -4605,6 +4643,28 @@ components:
         snapshotSha256:
           type: string
         pdfSha256:
+          type: string
+    PortalActivityItem:
+      type: object
+      required: [id, occurredAt, action, summary, entityType, entityId, contractId, contractNumber]
+      properties:
+        id:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+        action:
+          type: string
+        summary:
+          type: string
+        entityType:
+          type: string
+        entityId:
+          type: string
+        contractId:
+          type: string
+          format: uuid
+        contractNumber:
           type: string
     DocumentView:
       type: object
