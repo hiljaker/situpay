@@ -4,9 +4,11 @@ import type { Document, DocumentStatus, DocumentType, Prisma } from '@prisma/cli
 import { ApiError } from '../../platform/http/api-error';
 import { OBJECT_STORAGE, type ObjectStorage } from '../../platform/storage/object-storage';
 import { PrismaService } from '../../platform/prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../identity/auth.types';
 import { snapshotSha256 } from './canonical-json';
 import type { ListDocumentsQueryDto } from './dto/list-documents.dto';
+import type { ReissueDocumentDto } from './dto/reissue-document.dto';
 import { generateVerificationCode } from './verification-code';
 
 export interface DocumentView {
@@ -89,6 +91,7 @@ export class DocumentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly audit: AuditService,
     @Inject(OBJECT_STORAGE) private readonly storage: ObjectStorage,
   ) {}
 
@@ -686,6 +689,118 @@ export class DocumentsService {
       entityId: order.id,
       snapshot,
     });
+  }
+
+  async reissue(
+    auth: AuthContext,
+    documentId: string,
+    dto: ReissueDocumentDto,
+  ): Promise<DocumentView> {
+    const reason = dto.reason.trim();
+    if (reason.length < 5) {
+      throw ApiError.validation('Alasan revisi minimal 5 karakter', [
+        { field: 'reason', reason: 'too_short' },
+      ]);
+    }
+    const created = await this.prisma.$transaction(async (tx) => {
+      const candidate = await tx.document.findUnique({
+        where: { id: documentId },
+        select: { id: true, organizationId: true },
+      });
+      if (!candidate || candidate.organizationId !== auth.organizationId) {
+        throw ApiError.notFound('Dokumen tidak ditemukan');
+      }
+      await tx.$queryRaw`
+        SELECT id FROM documents WHERE id = ${candidate.id}::uuid FOR UPDATE
+      `;
+      const source = await tx.document.findUniqueOrThrow({ where: { id: candidate.id } });
+      if (source.status !== 'READY') {
+        throw ApiError.conflict(
+          'DOCUMENT_NOT_READY',
+          `Hanya dokumen READY yang dapat direvisi (status ${source.status})`,
+          [{ field: 'status', reason: 'not_ready', status: source.status }],
+        );
+      }
+      const latest = await tx.document.findFirst({
+        where: {
+          organizationId: source.organizationId,
+          documentType: source.documentType,
+          documentNumber: source.documentNumber,
+        },
+        orderBy: { revision: 'desc' },
+        select: { revision: true, id: true },
+      });
+      if (latest && latest.revision > source.revision) {
+        throw ApiError.conflict(
+          'DOCUMENT_REVISION_CONFLICT',
+          'Revisi yang lebih baru sudah ada; terbitkan revisi dari dokumen terbaru',
+          [
+            {
+              field: 'revision',
+              reason: 'newer_revision_exists',
+              latestRevision: latest.revision,
+              latestDocumentId: latest.id,
+            },
+          ],
+        );
+      }
+      const newRevision = source.revision + 1;
+      const actor = await tx.user.findUnique({
+        where: { id: auth.userId },
+        select: { name: true },
+      });
+      const sourceSnapshot =
+        source.snapshot !== null &&
+        typeof source.snapshot === 'object' &&
+        !Array.isArray(source.snapshot)
+          ? (source.snapshot as Record<string, unknown>)
+          : {};
+      const snapshot: Record<string, unknown> = {
+        ...sourceSnapshot,
+        revision: newRevision,
+        previousRevision: source.revision,
+        previousSnapshotSha256: source.snapshotSha256,
+        reissue: {
+          reason,
+          reissuedBy: { name: actor?.name ?? null },
+          reissuedAt: new Date().toISOString(),
+        },
+      };
+      const createdDocument = await this.createDocument(tx, {
+        organizationId: source.organizationId,
+        contractId: source.contractId,
+        documentType: source.documentType,
+        documentNumber: source.documentNumber,
+        revision: newRevision,
+        previousRevisionDocumentId: source.id,
+        revisionReason: reason,
+        reissuedByUserId: auth.userId,
+        entityType: source.entityType,
+        entityId: source.entityId,
+        snapshot,
+      });
+      await this.audit.record({
+        auth,
+        organizationId: source.organizationId,
+        entityType: 'Document',
+        entityId: createdDocument.id,
+        action: 'document.reissued',
+        summary: `Revisi dokumen ${source.documentNumber} r${newRevision} diterbitkan`,
+        metadata: {
+          documentId: createdDocument.id,
+          previousDocumentId: source.id,
+          contractId: source.contractId,
+          documentType: source.documentType,
+          documentNumber: source.documentNumber,
+          previousRevision: source.revision,
+          revision: newRevision,
+          reason,
+        },
+        client: tx,
+      });
+      return createdDocument;
+    });
+    return this.toView(created);
   }
 
   private async createDocument(tx: Tx, input: CreateDocumentInput): Promise<Document> {

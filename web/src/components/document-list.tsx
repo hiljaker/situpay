@@ -122,22 +122,34 @@ export function DocumentList({
                   </Typography>
                 ) : null}
               </Box>
-              <Box sx={{ flexShrink: 0 }}>
+              <Stack direction={{ xs: 'row', sm: 'column' }} spacing={1} sx={{ flexShrink: 0 }}>
                 {document.status === 'READY' ? (
-                  <Button
-                    component="a"
-                    href={apiUrl(document.downloadUrl)}
-                    variant="contained"
-                    size="small"
-                  >
-                    Unduh PDF
-                  </Button>
+                  <>
+                    <Button
+                      component="a"
+                      href={apiUrl(document.downloadUrl)}
+                      variant="contained"
+                      size="small"
+                    >
+                      Unduh PDF
+                    </Button>
+                    <Button
+                      component="a"
+                      href={document.verifyUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      variant="outlined"
+                      size="small"
+                    >
+                      Halaman verifikasi
+                    </Button>
+                  </>
                 ) : (
                   <Button variant="outlined" size="small" disabled>
                     {document.status === 'PENDING' ? 'Menunggu render' : 'Tidak tersedia'}
                   </Button>
                 )}
-              </Box>
+              </Stack>
             </Stack>
           </Box>
         ))}

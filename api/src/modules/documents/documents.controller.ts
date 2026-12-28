@@ -1,5 +1,16 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query, Res, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import type { Response } from 'express';
+import { Idempotent } from '../../platform/http/idempotency.interceptor';
 import { CurrentAuth } from '../identity/current-auth.decorator';
 import type { AuthContext } from '../identity/auth.types';
 import { Roles } from '../identity/roles.decorator';
@@ -8,6 +19,7 @@ import { SessionAuthGuard } from '../identity/session-auth.guard';
 import { DocumentsService } from './documents.service';
 import type { DocumentView } from './documents.service';
 import { ListDocumentsQueryDto } from './dto/list-documents.dto';
+import { ReissueDocumentDto } from './dto/reissue-document.dto';
 
 const DOCUMENT_READ_ROLES = [
   'CONTRACTOR_ADMIN',
@@ -40,6 +52,18 @@ export class DocumentsController {
     @Param('documentId', ParseUUIDPipe) documentId: string,
   ): Promise<DocumentView> {
     return this.documents.getById(auth, documentId);
+  }
+
+  @Post('documents/:documentId/revisions')
+  @Idempotent()
+  @UseGuards(SessionAuthGuard, RolesGuard)
+  @Roles('CONTRACTOR_ADMIN')
+  reissue(
+    @CurrentAuth() auth: AuthContext,
+    @Param('documentId', ParseUUIDPipe) documentId: string,
+    @Body() dto: ReissueDocumentDto,
+  ): Promise<DocumentView> {
+    return this.documents.reissue(auth, documentId, dto);
   }
 
   @Get('documents/:documentId/download')
