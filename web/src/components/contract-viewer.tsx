@@ -336,6 +336,14 @@ export function ContractViewer({
             >
               Pembayaran
             </Button>
+            <Button
+              component={Link}
+              href={`/contracts/${contractId}/receivables`}
+              variant="outlined"
+              size="small"
+            >
+              Piutang & aging
+            </Button>
           </>
         ) : null}
       </Stack>

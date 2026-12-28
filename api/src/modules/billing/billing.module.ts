@@ -4,6 +4,8 @@ import { ContractsModule } from '../contracts/contracts.module';
 import { IdentityModule } from '../identity/auth.module';
 import { TaxModule } from '../tax/tax.module';
 import { AdvanceLedgerController } from './advance-ledger.controller';
+import { ArController } from './ar.controller';
+import { ArService } from './ar.service';
 import { AdvanceLedgerService } from './advance-ledger.service';
 import { CertificatesController } from './certificates.controller';
 import { HandoverEventsController } from './handover-events.controller';
@@ -35,6 +37,7 @@ import { PeriodsService } from './periods.service';
     HandoverEventsController,
     RetentionController,
     PaymentsController,
+    ArController,
   ],
   providers: [
     PeriodsService,
@@ -47,6 +50,7 @@ import { PeriodsService } from './periods.service';
     HandoverEventsService,
     RetentionService,
     PaymentsService,
+    ArService,
   ],
   exports: [PeriodsService, MeasurementsService, PaymentApplicationsService, CertificatesService],
 })

@@ -29,6 +29,10 @@ export interface ApiRequestOptions {
   headers?: Record<string, string>;
 }
 
+export function apiUrl(path: string): string {
+  return `${API_URL}${path}`;
+}
+
 export async function apiFetch<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };

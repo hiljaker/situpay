@@ -35,6 +35,8 @@ const requiredOperations = [
   'get /api/v1/tax-rule-sets/effective',
   'patch /api/v1/tax-rule-sets/{ruleSetId}',
   'get /api/v1/contracts/{contractId}/advance-ledger',
+  'get /api/v1/contracts/{contractId}/receivables',
+  'get /api/v1/contracts/{contractId}/ar-aging',
   'get /api/v1/contracts/{contractId}/payments',
   'post /api/v1/contracts/{contractId}/payments',
   'get /api/v1/payments/{paymentId}',

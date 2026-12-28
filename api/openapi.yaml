@@ -1461,6 +1461,56 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/contracts/{contractId}/receivables:
+    get:
+      tags: [Billing]
+      operationId: getReceivables
+      description: Register piutang kontrak per sertifikat (PROGRESS & RETENTION_RELEASE) sampai tanggal as-of. Outstanding = net payable − alokasi aktif (pembayaran ACTIVE, allocated_at ≤ as-of). format=csv hanya untuk Contractor Admin/Finance AR dengan kolom certificateNo,invoiceNo,kind,releaseMilestone,issueDate,dueDate,netPayable,paidAmount,outstanding,paymentStatus,daysOverdue,agingBucket.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/AsOfQuery'
+        - $ref: '#/components/parameters/FormatQuery'
+      responses:
+        '200':
+          description: Register piutang (JSON) atau CSV
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceivablesView'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/contracts/{contractId}/ar-aging:
+    get:
+      tags: [Billing]
+      operationId: getArAging
+      description: Laporan aging piutang per tanggal as-of (bucket CURRENT, D1_30, D31_60, D61_90, D90_PLUS) untuk sertifikat dengan outstanding > 0, mencakup PROGRESS & RETENTION_RELEASE. Owner hanya menerima ringkasan (scope summary, certificates kosong) dalam JSON. format=csv hanya untuk Contractor Admin/Finance AR dengan kolom certificateNo,invoiceNo,kind,releaseMilestone,issueDate,dueDate,netPayable,paidAmount,outstanding,daysOverdue,agingBucket.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/AsOfQuery'
+        - $ref: '#/components/parameters/FormatQuery'
+      responses:
+        '200':
+          description: Aging (JSON) atau CSV
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArAgingView'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/contracts/{contractId}/payments:
     get:
       tags: [Billing]
@@ -2852,6 +2902,22 @@ components:
       schema:
         type: string
         format: uuid
+    AsOfQuery:
+      name: asOf
+      in: query
+      required: false
+      description: Tanggal as-of YYYY-MM-DD (default hari ini GMT+7)
+      schema:
+        type: string
+        format: date
+    FormatQuery:
+      name: format
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [json, csv]
+        default: json
     MembershipId:
       name: membershipId
       in: path
@@ -4237,6 +4303,116 @@ components:
           items:
             type: object
             additionalProperties: true
+    ReceivableItemView:
+      type: object
+      required:
+        [
+          certificateId,
+          certificateNo,
+          kind,
+          issueDate,
+          dueDate,
+          netPayable,
+          paidAmount,
+          outstanding,
+          paymentStatus,
+          daysOverdue,
+          agingBucket,
+        ]
+      properties:
+        certificateId:
+          type: string
+          format: uuid
+        certificateNo:
+          type: string
+        invoiceNo:
+          type: [string, 'null']
+        kind:
+          type: string
+          enum: [PROGRESS, RETENTION_RELEASE]
+        releaseMilestone:
+          type: [string, 'null']
+          enum: [PHO, FHO, null]
+        issueDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+        netPayable:
+          type: integer
+        paidAmount:
+          type: integer
+        outstanding:
+          type: integer
+        paymentStatus:
+          type: string
+          enum: [UNPAID, PARTIALLY_PAID, PAID]
+        daysOverdue:
+          type: integer
+        agingBucket:
+          type: string
+          enum: [CURRENT, D1_30, D31_60, D61_90, D90_PLUS]
+    ReceivablesView:
+      type: object
+      required: [contractId, contractNumber, asOf, currency, totals, items]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        contractNumber:
+          type: string
+        asOf:
+          type: string
+          format: date
+        currency:
+          type: string
+          enum: [IDR]
+        totals:
+          type: object
+          additionalProperties: true
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceivableItemView'
+    ArAgingView:
+      type: object
+      required: [contractId, contractNumber, asOf, currency, scope, totals, buckets, certificates]
+      properties:
+        contractId:
+          type: string
+          format: uuid
+        contractNumber:
+          type: string
+        asOf:
+          type: string
+          format: date
+        currency:
+          type: string
+          enum: [IDR]
+        scope:
+          type: string
+          enum: [full, summary]
+        totals:
+          type: object
+          additionalProperties: true
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [bucket, count, amount]
+            properties:
+              bucket:
+                type: string
+                enum: [CURRENT, D1_30, D31_60, D61_90, D90_PLUS]
+              count:
+                type: integer
+              amount:
+                type: integer
+        certificates:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceivableItemView'
     PaymentView:
       type: object
       required:

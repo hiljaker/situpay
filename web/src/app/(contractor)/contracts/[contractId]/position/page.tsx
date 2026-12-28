@@ -146,6 +146,14 @@ export default function ContractPositionPage() {
         >
           Pembayaran
         </Button>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/receivables`}
+          variant="outlined"
+          size="small"
+        >
+          Piutang & aging
+        </Button>
       </Stack>
 
       <Paper sx={{ p: 2.5, mb: 3 }}>

@@ -29,6 +29,12 @@ describe('query keys factory', () => {
     expect(queryKeys.contracts.advanceLedger('c1')).toEqual(['advance-ledger', 'c1']);
     expect(queryKeys.contracts.retentionLedger('c1')).toEqual(['retention-ledger', 'c1']);
     expect(queryKeys.contracts.payments('c1')).toEqual(['payments', 'c1']);
+    expect(queryKeys.contracts.receivables('c1', '')).toEqual(['receivables', 'c1', '']);
+    expect(queryKeys.contracts.arAging('c1', '2026-12-31')).toEqual([
+      'ar-aging',
+      'c1',
+      '2026-12-31',
+    ]);
     expect(queryKeys.contracts.position('c1', '2026-12-31').slice(0, 2)).toEqual([
       ...queryKeys.contracts.positionPrefix('c1'),
     ]);

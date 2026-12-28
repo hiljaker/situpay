@@ -36,6 +36,8 @@ export const queryKeys = {
       ['contract-position', contractId, asOf] as const,
     positionPrefix: (contractId: string) => ['contract-position', contractId] as const,
     payments: (contractId: string) => ['payments', contractId] as const,
+    receivables: (contractId: string, asOf: string) => ['receivables', contractId, asOf] as const,
+    arAging: (contractId: string, asOf: string) => ['ar-aging', contractId, asOf] as const,
     retentionLedger: (contractId: string) => ['retention-ledger', contractId] as const,
     advanceLedger: (contractId: string) => ['advance-ledger', contractId] as const,
     handoverEvents: (contractId: string) => ['handover-events', contractId] as const,

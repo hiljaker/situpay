@@ -368,6 +368,14 @@ export default function PaymentsPage() {
         >
           Sertifikat & invoice
         </Button>
+        <Button
+          component={Link}
+          href={`/contracts/${contractId}/receivables`}
+          variant="outlined"
+          size="small"
+        >
+          Piutang & aging
+        </Button>
       </Stack>
 
       <Stack spacing={2}>
